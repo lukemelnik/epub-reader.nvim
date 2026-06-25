@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/readme-header.png" alt="epub-reader.nvim header: nerdy Neovim pixel mascot reading a book">
+</p>
+
 # epub-reader.nvim — EPUB reading inside Neovim
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
