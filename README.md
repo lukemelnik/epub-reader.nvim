@@ -8,7 +8,7 @@ It opens EPUBs directly, extracts assets to Neovim's cache, renders chapters int
 
 ```lua
 {
-  dir = "~/Documents/programming/projects/epub-reader.nvim",
+  "yourname/epub-reader.nvim",
   opts = {},
   config = function(_, opts)
     require("epub_reader").setup(opts)
@@ -109,7 +109,7 @@ require("epub_reader").setup({
   smooth_scroll = true,
   scroll_navigation = true, -- j/k scroll the viewport instead of moving the cursor
   scrolloff = 3,
-  status_bar = true, -- top winbar with chapter + approximate book progress
+  status_bar = true, -- top winbar with chapter + C/B progress
   table_popup_padding = 4,
   position_save_delay = 1000,
   image_link_style = "plain", -- "plain" or "angle"
@@ -138,6 +138,20 @@ require("epub_reader").setup({
     navigate_right = "<C-l>",
   },
 })
+```
+
+## Healthcheck
+
+```vim
+:checkhealth epub_reader
+```
+
+Checks Neovim version, `unzip`, external-link support, and optional integrations.
+
+## Development
+
+```sh
+nvim --headless -u NONE -l tests/smoke.lua
 ```
 
 ## Credits

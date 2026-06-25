@@ -1,0 +1,158 @@
+*epub-reader.nvim.txt*  EPUB reader for Neovim
+
+===============================================================================
+CONTENTS                                             *epub-reader.nvim-contents*
+
+1. Introduction                                      |epub-reader.nvim|
+2. Setup                                             |epub-reader-setup|
+3. Commands                                          |epub-reader-commands|
+4. Default mappings                                  |epub-reader-mappings|
+5. Configuration                                     |epub-reader-configuration|
+6. Health                                            |epub-reader-health|
+
+===============================================================================
+INTRODUCTION                                         *epub-reader.nvim*
+
+A small EPUB reader for Neovim. It extracts an EPUB to Neovim cache, renders
+spine chapters into Markdown-like buffers, tracks resume position, and provides
+book/chapter TOCs, link following, reader width controls, cursorless scrolling,
+and a reader winbar with chapter/book progress.
+
+Generated chapter buffers are `buftype=nowrite`, `readonly`, and
+`nomodifiable`; they are views over the EPUB, not files to edit or save.
+
+===============================================================================
+SETUP                                                *epub-reader-setup*
+
+Example lazy.nvim spec: >lua
+
+  {
+    "yourname/epub-reader.nvim",
+    config = function()
+      require("epub_reader").setup()
+    end,
+  }
+<
+
+Open an EPUB: >vim
+
+  :EpubReaderOpen ~/Books/MyBook.epub
+<
+
+===============================================================================
+COMMANDS                                             *epub-reader-commands*
+
+:EpubReaderOpen {file}       Open an EPUB.
+:EpubOpen {file}             Compatibility alias for :EpubReaderOpen.
+:EpubReaderNext              Go to the next chapter.
+:EpubReaderPrev              Go to the previous chapter.
+:EpubReaderToc               Open the book table of contents.
+:EpubReaderChapterToc        Open the current chapter outline.
+:EpubReaderOpenTable         Open the table near the cursor in a wide popup.
+:EpubReaderOpenImage         Open the image on the current line.
+:EpubReaderFollowLink        Follow the link under the cursor.
+:EpubReaderHelp              Show reader help.
+:EpubReaderWider             Increase centered reader width.
+:EpubReaderNarrower          Decrease centered reader width.
+:EpubReaderToggleMargins     Toggle side margin windows.
+:EpubReaderToggleCursor      Toggle cursorless scrolling/cursor navigation.
+
+===============================================================================
+DEFAULT MAPPINGS                                      *epub-reader-mappings*
+
+Mappings are buffer-local to EPUB chapter buffers.
+
+]c                         Next chapter.
+[c                         Previous chapter.
+gt                         Book table of contents.
+gT                         Current chapter outline.
+T                          Open table near cursor.
+gi                         Open image on current line.
+<CR>                       Follow link under cursor.
+<2-LeftMouse>              Follow link under mouse (double-click).
+?                          Reader help.
++ or =                     Increase reader width.
+-                          Decrease reader width.
+j / <Down>                 Scroll viewport down one screen line.
+k / <Up>                   Scroll viewport up one screen line.
+C                          Toggle cursor navigation mode.
+<C-h> / <C-l>              tmux-aware left/right navigation through margins.
+
+===============================================================================
+CONFIGURATION                                      *epub-reader-configuration*
+
+Default configuration: >lua
+
+  require("epub_reader").setup({
+    auto_open = false,
+    cache_dir = vim.fn.stdpath("cache") .. "/epub-reader",
+    data_dir = vim.fn.stdpath("data") .. "/epub-reader",
+    filetype = "markdown",
+    conceallevel = 2,
+    reader_width = 88,
+    reader_width_min = 40,
+    reader_width_max = 160,
+    reader_width_step = 4,
+    margins = true,
+    cursor = false,
+    hide_cursor = true,
+    hidden_guicursor = "a:ver1-blinkwait0-blinkon0-blinkoff0",
+    smooth_scroll = true,
+    scroll_navigation = true,
+    scrolloff = 3,
+    status_bar = true,
+    table_popup_padding = 4,
+    position_save_delay = 1000,
+    image_link_style = "plain", -- "plain" or "angle"
+    sanitize_image_paths = true,
+    integrations = {
+      snacks_image = true,
+      render_markdown = true,
+    },
+    keymaps = {
+      next = "]c",
+      prev = "[c",
+      toc = "gt",
+      chapter_toc = "gT",
+      image = "gi",
+      link = "<CR>",
+      mouse_link = "<2-LeftMouse>",
+      table = "T",
+      help = "?",
+      width_increase = { "+", "=" },
+      width_decrease = "-",
+      scroll_down = { "j", "<Down>" },
+      scroll_up = { "k", "<Up>" },
+      toggle_cursor = "C",
+      toggle_margins = false,
+      navigate_left = "<C-h>",
+      navigate_right = "<C-l>",
+    },
+  })
+<
+
+Set any mapping to `false` to disable it, to a string for one key, or to a list
+of strings for multiple keys. Example: >lua
+
+  require("epub_reader").setup({
+    keymaps = {
+      scroll_down = false,
+      scroll_up = false,
+      toggle_cursor = "<localleader>c",
+      mouse_link = false,
+    },
+  })
+<
+
+===============================================================================
+HEALTH                                                *epub-reader-health*
+
+Run: >vim
+
+  :checkhealth epub_reader
+<
+
+This checks Neovim version, `unzip`, external-link support, and optional image
+or Markdown rendering integrations.
+
+vim:tw=78:ts=8:ft=help:norl:
