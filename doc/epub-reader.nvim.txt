@@ -8,15 +8,17 @@ CONTENTS                                             *epub-reader.nvim-contents*
 3. Commands                                          |epub-reader-commands|
 4. Default mappings                                  |epub-reader-mappings|
 5. Configuration                                     |epub-reader-configuration|
-6. Health                                            |epub-reader-health|
+6. Highlight groups                                  |epub-reader-highlights|
+7. Health                                            |epub-reader-health|
+8. Development                                       |epub-reader-development|
 
 ===============================================================================
 INTRODUCTION                                         *epub-reader.nvim*
 
 A small EPUB reader for Neovim. It extracts an EPUB to Neovim cache, renders
 spine chapters into Markdown-like buffers, tracks resume position, and provides
-book/chapter TOCs, link following, reader width controls, cursorless scrolling,
-and a reader winbar with chapter/book progress.
+book/chapter TOCs, book search, link following, reader width controls,
+cursorless scrolling, and a reader winbar with chapter/book progress.
 
 Generated chapter buffers are `buftype=nowrite`, `readonly`, and
 `nomodifiable`; they are views over the EPUB, not files to edit or save.
@@ -48,6 +50,7 @@ COMMANDS                                             *epub-reader-commands*
 :EpubReaderPrev              Go to the previous chapter.
 :EpubReaderToc               Open the book table of contents.
 :EpubReaderChapterToc        Open the current chapter outline.
+:EpubReaderSearch            Search all rendered chapters.
 :EpubReaderOpenTable         Open the table near the cursor in a wide popup.
 :EpubReaderOpenImage         Open the image on the current line.
 :EpubReaderFollowLink        Follow the link under the cursor.
@@ -66,6 +69,7 @@ Mappings are buffer-local to EPUB chapter buffers.
 [c                         Previous chapter.
 gt                         Book table of contents.
 gT                         Current chapter outline.
+:EpubReaderSearch           Book search; unmapped by default.
 T                          Open table near cursor.
 gi                         Open image on current line.
 <CR>                       Follow link under cursor.
@@ -77,6 +81,15 @@ j / <Down>                 Scroll viewport down one screen line.
 k / <Up>                   Scroll viewport up one screen line.
 C                          Toggle cursor navigation mode.
 <C-h> / <C-l>              tmux-aware left/right navigation through margins.
+
+The book TOC uses EPUB3 nav or EPUB2 NCX hierarchy when available. Nested
+entries are indented, and entries with fragments jump to the resolved anchor.
+If the EPUB nav is missing or invalid, the TOC falls back to the flat spine
+chapter list.
+
+If `Snacks.picker` is available and `integrations.snacks_picker` is enabled,
+book TOC, chapter outline, and book search use Snacks pickers with lightweight
+previews. Otherwise they use `vim.ui.select`.
 
 ===============================================================================
 CONFIGURATION                                      *epub-reader-configuration*
@@ -107,6 +120,7 @@ Default configuration: >lua
     sanitize_image_paths = true,
     integrations = {
       snacks_image = true,
+      snacks_picker = true,
       render_markdown = true,
     },
     keymaps = {
@@ -114,6 +128,7 @@ Default configuration: >lua
       prev = "[c",
       toc = "gt",
       chapter_toc = "gT",
+      search = false,
       image = "gi",
       link = "<CR>",
       mouse_link = "<2-LeftMouse>",
@@ -132,7 +147,8 @@ Default configuration: >lua
 <
 
 Set any mapping to `false` to disable it, to a string for one key, or to a list
-of strings for multiple keys. Example: >lua
+of strings for multiple keys. Set `keymaps.search` to a key such as `/` if you
+want a buffer-local book-search mapping. Example: >lua
 
   require("epub_reader").setup({
     keymaps = {
@@ -145,6 +161,22 @@ of strings for multiple keys. Example: >lua
 <
 
 ===============================================================================
+HIGHLIGHT GROUPS                                  *epub-reader-highlights*
+
+All highlight groups are defined with default values so colorschemes or user
+config can override them: >vim
+
+  highlight EpubReaderWinbar
+  highlight EpubReaderWinbarProgress
+  highlight EpubReaderLink
+  highlight EpubReaderTocCurrent
+  highlight EpubReaderTocRead
+  highlight EpubReaderTableBorder
+  highlight EpubReaderTableTitle
+  highlight EpubReaderHelpTitle
+<
+
+===============================================================================
 HEALTH                                                *epub-reader-health*
 
 Run: >vim
@@ -152,7 +184,20 @@ Run: >vim
   :checkhealth epub_reader
 <
 
-This checks Neovim version, `unzip`, external-link support, and optional image
-or Markdown rendering integrations.
+This checks Neovim version, `unzip`, external-link support, and optional image,
+picker, or Markdown rendering integrations.
+
+===============================================================================
+DEVELOPMENT                                      *epub-reader-development*
+
+Local validation commands: >sh
+
+  git diff --check
+  nvim --headless -u NONE -l tests/smoke.lua
+  nvim --headless -u NONE +'set rtp+=.' +'checkhealth epub_reader' +qa
+<
+
+Fixture source folders live under `tests/fixtures/` and are zipped at runtime.
+No GitHub Actions/CI are required.
 
 vim:tw=78:ts=8:ft=help:norl:

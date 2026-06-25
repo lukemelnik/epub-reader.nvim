@@ -29,6 +29,7 @@ Aliases/commands:
 - `:EpubReaderNext` / `:EpubReaderPrev` navigate chapters
 - `:EpubReaderToc` opens the book table of contents
 - `:EpubReaderChapterToc` opens the current chapter outline
+- `:EpubReaderSearch` searches all rendered chapters
 - `:EpubReaderOpenTable` opens the table near the cursor in a wide popup
 - `:EpubReaderOpenImage` opens the image on the current line externally
 - `:EpubReaderFollowLink` follows the link under the cursor
@@ -43,6 +44,7 @@ Default in-buffer maps:
 - `[c` previous chapter
 - `gt` book table of contents
 - `gT` current chapter outline
+- book search is unmapped by default; use `:EpubReaderSearch` or set `keymaps.search`
 - `T` open table near cursor in a wide popup
 - `gi` open image on current line externally
 - `<CR>` follow link under cursor
@@ -56,7 +58,7 @@ Default in-buffer maps:
 
 ## Reader width and resume
 
-Chapters open in a real centered reader window whose width defaults to 88 columns. When there is room, scratch margin windows are placed on either side; there is no floating overlay, so input always goes to the visible chapter buffer. Margin windows auto-skip during window navigation, and `:EpubReaderToggleMargins` removes/restores them when you want full width. A reader-only top winbar shows the current chapter plus dynamically updated progress with one decimal place: `C` for current chapter progress and `B` for whole-book progress. The winbar text is orange for visibility. By default the reader uses cursorless scrolling: `j`/`k` scroll the viewport one line at a time and the cursor is minimized/hidden; `:EpubReaderToggleCursor` switches back to cursor navigation. Mouse selection still works because the EPUB is a normal Neovim buffer. The chapter buffer text is not rewritten for wrapping; Neovim wraps in the centered reader window.
+Chapters open in a real centered reader window whose width defaults to 88 columns. When there is room, scratch margin windows are placed on either side; there is no floating overlay, so input always goes to the visible chapter buffer. Margin windows auto-skip during window navigation, and `:EpubReaderToggleMargins` removes/restores them when you want full width. A reader-only top winbar shows the current chapter plus dynamically updated progress with one decimal place: `C` for current chapter progress and `B` for whole-book progress. The winbar uses dedicated highlight groups so colorschemes can override it. By default the reader uses cursorless scrolling: `j`/`k` scroll the viewport one line at a time and the cursor is minimized/hidden; `:EpubReaderToggleCursor` switches back to cursor navigation. Mouse selection still works because the EPUB is a normal Neovim buffer. The chapter buffer text is not rewritten for wrapping; Neovim wraps in the centered reader window.
 
 Width changes made with `+`, `=`, `-`, `:EpubReaderWider`, or `:EpubReaderNarrower` are persisted globally in `stdpath("data")/epub-reader/settings.json`.
 
@@ -64,9 +66,9 @@ Reading position is persisted per EPUB in `stdpath("data")/epub-reader/<book-id>
 
 ## Links, tables, and TOCs
 
-The book table of contents remains on `gt` and marks the current chapter with `▶` and read chapters with `✓`, for example `▶ ✓ 006/014  Chapter title`. Opening the TOC preserves the current cursor/view unless you choose a chapter.
+The book table of contents remains on `gt` and marks the current chapter with `▶` and read chapters with `✓`, for example `▶ ✓ 006/014  Chapter title`. EPUB3 nav and EPUB2 NCX hierarchies are preserved, so nested TOC entries are indented and fragment targets jump to the matching anchor when available. If the EPUB nav is missing or cannot be resolved, the TOC falls back to the flat spine chapter list. Opening the TOC preserves the current cursor/view unless you choose a chapter.
 
-The current chapter outline is available on `gT`. It lists headings in the open chapter and jumps only when you select one.
+The current chapter outline is available on `gT`. It lists headings in the open chapter and jumps only when you select one. `:EpubReaderSearch` prompts for a query, searches all rendered chapter lines with simple smart-case matching, and jumps to the selected result.
 
 Large inline tables stay in the normal reader flow without resizing the reader. Press `T` on or near a table to open just that table in a wider no-wrap popup; use `zl` / `zh` inside the popup for horizontal scrolling.
 
@@ -116,6 +118,7 @@ require("epub_reader").setup({
   sanitize_image_paths = true, -- creates safe cached symlinks for Markdown/image.nvim
   integrations = {
     snacks_image = true,
+    snacks_picker = true,
     render_markdown = true,
   },
   keymaps = {
@@ -123,6 +126,7 @@ require("epub_reader").setup({
     prev = "[c",
     toc = "gt",
     chapter_toc = "gT",
+    search = false, -- set to "/" or another key if you want a search mapping
     image = "gi",
     link = "<CR>",
     mouse_link = "<2-LeftMouse>", -- double-click follows links; drag selection still works
@@ -146,12 +150,28 @@ require("epub_reader").setup({
 :checkhealth epub_reader
 ```
 
-Checks Neovim version, `unzip`, external-link support, and optional integrations.
+Checks Neovim version, `unzip`, external-link support, and optional integrations including Snacks image/picker support.
+
+## Optional Snacks picker integration
+
+If `Snacks.picker` is available and `integrations.snacks_picker` is not disabled, `gt`, `gT`, and `:EpubReaderSearch` use Snacks pickers. TOC and search items include lightweight previews. Without Snacks, epub-reader.nvim falls back to `vim.ui.select`.
+
+## Highlight groups
+
+- `EpubReaderWinbar` and `EpubReaderWinbarProgress` for the reader winbar
+- `EpubReaderLink` for EPUB links
+- `EpubReaderTocCurrent` and `EpubReaderTocRead` for TOC markers in picker UIs
+- `EpubReaderTableBorder` and `EpubReaderTableTitle` for table popups
+- `EpubReaderHelpTitle` for the help popup title
 
 ## Development
 
+Source fixture folders live under `tests/fixtures/` and are zipped at test runtime.
+
 ```sh
+git diff --check
 nvim --headless -u NONE -l tests/smoke.lua
+nvim --headless -u NONE +'set rtp+=.' +'checkhealth epub_reader' +qa
 ```
 
 ## Credits

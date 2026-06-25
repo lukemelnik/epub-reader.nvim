@@ -46,6 +46,12 @@ function M.check()
   else
     h.info("Snacks image integration not detected; image links can still open externally")
   end
+
+  if snacks and snacks.picker and snacks.picker.pick then
+    h.ok("Snacks picker integration available")
+  else
+    h.info("Snacks picker integration not detected; vim.ui.select fallback will be used")
+  end
 end
 
 return M

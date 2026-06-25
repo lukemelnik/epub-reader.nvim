@@ -15,6 +15,7 @@ for _, name in ipairs({
   "prev_chapter",
   "toc",
   "chapter_toc",
+  "search",
   "follow_link",
   "follow_link_at_mouse",
   "open_table",

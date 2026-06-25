@@ -3,6 +3,7 @@ local config = require("epub_reader.config")
 local integrations = require("epub_reader.integrations")
 local layout = require("epub_reader.layout")
 local parser = require("epub_reader.parser")
+local picker = require("epub_reader.picker")
 local paths = require("epub_reader.paths")
 local state = require("epub_reader.state")
 local status = require("epub_reader.status")
@@ -56,6 +57,49 @@ local function open_chapter(book, chapter_index, position)
     view = open_position.view,
   })
   storage.save_position(buf)
+end
+
+local function find_anchor(chapter, fragment)
+  if not chapter or not fragment or fragment == "" then
+    return nil
+  end
+
+  local anchors = chapter.anchors or {}
+  return anchors[fragment] or anchors[util.url_decode(fragment)] or anchors[util.html_unescape(fragment)]
+end
+
+local function position_for_fragment(chapter, fragment)
+  local anchor = find_anchor(chapter, fragment)
+  return {
+    line = anchor and anchor.line or 1,
+    column = anchor and anchor.col or 0,
+  }
+end
+
+local function restore_original_view(win, buf, view)
+  if layout.is_valid_win(win) and vim.api.nvim_win_get_buf(win) == buf then
+    pcall(vim.api.nvim_win_call, win, function()
+      vim.fn.winrestview(view)
+    end)
+  end
+end
+
+local function chapter_excerpt(chapter, line, radius)
+  radius = tonumber(radius) or 3
+  line = math.max(1, math.min(tonumber(line) or 1, #(chapter.lines or {})))
+
+  local lines = {
+    string.format("# %03d  %s", chapter.index or 0, chapter.title or ""),
+    "",
+  }
+  local first = math.max(1, line - radius)
+  local last = math.min(#chapter.lines, line + radius)
+
+  for index = first, last do
+    lines[#lines + 1] = string.format("%s%4d │ %s", index == line and "▶ " or "  ", index, chapter.lines[index] or "")
+  end
+
+  return table.concat(lines, "\n")
 end
 
 function M.open(path)
@@ -124,6 +168,76 @@ function M.prev_chapter()
   open_chapter(book, ref.chapter - 1, { line = 1, column = 0 })
 end
 
+local function toc_marker_format(current, read, rest)
+  return {
+    { current and "▶" or " ", "EpubReaderTocCurrent" },
+    { " " },
+    { read and "✓" or " ", "EpubReaderTocRead" },
+    { " " },
+    { rest },
+  }
+end
+
+local function nav_has_resolvable_targets(entries)
+  for _, entry in ipairs(entries or {}) do
+    if entry.chapter_index then
+      return true
+    end
+    if nav_has_resolvable_targets(entry.children) then
+      return true
+    end
+  end
+  return false
+end
+
+local function toc_choice_for_chapter(book, ref, read_chapters, chapter, title, depth, fragment)
+  local current = chapter.index == ref.chapter
+  local read = read_chapters[chapter.path] == true
+  local indent = string.rep("  ", math.max(0, depth or 0))
+  local rest = string.format("%s%03d/%03d  %s", indent, chapter.index, #book.chapters, title or chapter.title)
+  local position = position_for_fragment(chapter, fragment)
+
+  return {
+    index = chapter.index,
+    line = position.line,
+    column = position.column,
+    fragment = fragment,
+    label = string.format("%s %s %s", current and "▶" or " ", read and "✓" or " ", rest),
+    text = string.format("%s %s %s", current and "▶" or " ", read and "✓" or " ", rest),
+    format = toc_marker_format(current, read, rest),
+    preview = {
+      text = chapter_excerpt(chapter, position.line, 4),
+      ft = config.get().filetype,
+    },
+  }
+end
+
+local function add_nav_toc_choices(choices, book, ref, read_chapters, entries, depth)
+  for _, entry in ipairs(entries or {}) do
+    local chapter = entry.chapter_index and book.chapters[entry.chapter_index]
+    if chapter then
+      local title = entry.label ~= "" and entry.label or chapter.title
+      choices[#choices + 1] = toc_choice_for_chapter(book, ref, read_chapters, chapter, title, depth, entry.fragment)
+    end
+    add_nav_toc_choices(choices, book, ref, read_chapters, entry.children, (depth or 0) + 1)
+  end
+end
+
+local function toc_choices(book, ref)
+  local choices = {}
+  local read_chapters = book.read_chapters or {}
+
+  if nav_has_resolvable_targets(book.nav) then
+    add_nav_toc_choices(choices, book, ref, read_chapters, book.nav, 0)
+  else
+    for _, chapter in ipairs(book.chapters) do
+      choices[#choices + 1] = toc_choice_for_chapter(book, ref, read_chapters, chapter, chapter.title, 0, nil)
+    end
+  end
+
+  return choices
+end
+
 function M.toc()
   local book, ref = state.current_book()
   if not book or not ref then
@@ -134,33 +248,22 @@ function M.toc()
   local original_buf = vim.api.nvim_get_current_buf()
   local original_win = vim.api.nvim_get_current_win()
   local original_view = vim.fn.winsaveview()
+  local choices = toc_choices(book, ref)
 
-  local choices = {}
-  local read_chapters = book.read_chapters or {}
-  for _, chapter in ipairs(book.chapters) do
-    local current = chapter.index == ref.chapter
-    local read = read_chapters[chapter.path] == true
-    choices[#choices + 1] = {
-      index = chapter.index,
-      label = string.format("%s %s %03d/%03d  %s", current and "▶" or " ", read and "✓" or " ", chapter.index, #book.chapters, chapter.title),
-    }
-  end
-
-  vim.ui.select(choices, {
+  picker.pick({
+    source = "epub_reader_toc",
+    title = "EPUB book table of contents",
     prompt = "EPUB book table of contents",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice then
+    items = choices,
+    preview = true,
+    confirm = function(choice)
       storage.save_position(original_buf)
-      open_chapter(book, choice.index, { line = 1, column = 0 })
-    elseif layout.is_valid_win(original_win) and vim.api.nvim_win_get_buf(original_win) == original_buf then
-      pcall(vim.api.nvim_win_call, original_win, function()
-        vim.fn.winrestview(original_view)
-      end)
-    end
-  end)
+      open_chapter(book, choice.index, { line = choice.line or 1, column = choice.column or 0 })
+    end,
+    cancel = function()
+      restore_original_view(original_win, original_buf, original_view)
+    end,
+  })
 end
 
 function M.chapter_toc()
@@ -171,6 +274,7 @@ function M.chapter_toc()
   end
 
   local buf = vim.api.nvim_get_current_buf()
+  local chapter = book.chapters[ref.chapter]
   local headings = vim.b[buf].epub_reader_headings or {}
   if #headings == 0 then
     notify("No headings in this chapter", vim.log.levels.WARN)
@@ -184,31 +288,44 @@ function M.chapter_toc()
 
   for _, heading in ipairs(headings) do
     local current = heading.line == cursor_line
+    local rest = string.rep("  ", math.max(0, heading.level - 1)) .. heading.title
     choices[#choices + 1] = {
       line = heading.line,
-      label = string.format("%s %s%s", current and "▶" or " ", string.rep("  ", math.max(0, heading.level - 1)), heading.title),
+      label = string.format("%s %s", current and "▶" or " ", rest),
+      text = string.format("%s %s", current and "▶" or " ", rest),
+      format = {
+        { current and "▶" or " ", "EpubReaderTocCurrent" },
+        { " " },
+        { rest },
+      },
+      preview = {
+        text = chapter_excerpt(chapter, heading.line, 4),
+        ft = config.get().filetype,
+      },
     }
   end
 
-  vim.ui.select(choices, {
+  picker.pick({
+    source = "epub_reader_chapter_toc",
+    title = "EPUB chapter outline",
     prompt = "EPUB chapter outline",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice then
+    items = choices,
+    preview = true,
+    confirm = function(choice)
+      if not layout.is_valid_win(original_win) then
+        return
+      end
       local line = math.max(1, math.min(choice.line, vim.api.nvim_buf_line_count(buf)))
       pcall(vim.api.nvim_win_set_cursor, original_win, { line, 0 })
       pcall(vim.api.nvim_win_call, original_win, function()
         vim.cmd("normal! zvzz")
       end)
       storage.save_position(buf)
-    elseif layout.is_valid_win(original_win) and vim.api.nvim_win_get_buf(original_win) == buf then
-      pcall(vim.api.nvim_win_call, original_win, function()
-        vim.fn.winrestview(original_view)
-      end)
-    end
-  end)
+    end,
+    cancel = function()
+      restore_original_view(original_win, buf, original_view)
+    end,
+  })
 end
 
 local function link_at_cursor(buf, line, column)
@@ -238,15 +355,6 @@ local function open_external_url(url)
     end
   end
   util.open_path(url)
-end
-
-local function find_anchor(chapter, fragment)
-  if not chapter or not fragment or fragment == "" then
-    return nil
-  end
-
-  local anchors = chapter.anchors or {}
-  return anchors[fragment] or anchors[util.url_decode(fragment)] or anchors[util.html_unescape(fragment)]
 end
 
 local function follow_link_target(book, ref, buf, link)
@@ -333,6 +441,86 @@ function M.follow_link_at_mouse()
   follow_link_target(book, ref, buf, link)
 end
 
+local function has_uppercase(value)
+  return tostring(value or ""):find("%u") ~= nil
+end
+
+local function search_match(line, query, case_sensitive)
+  if case_sensitive then
+    return tostring(line or ""):find(query, 1, true)
+  end
+
+  return tostring(line or ""):lower():find(query:lower(), 1, true)
+end
+
+local function search_snippet(line)
+  local snippet = util.collapse_space(line or "")
+  if #snippet > 140 then
+    return snippet:sub(1, 137) .. "…"
+  end
+  return snippet
+end
+
+local function search_choices(book, query)
+  local choices = {}
+  local case_sensitive = has_uppercase(query)
+
+  for _, chapter in ipairs(book.chapters or {}) do
+    for line_number, line in ipairs(chapter.lines or {}) do
+      local start_col = search_match(line, query, case_sensitive)
+      if start_col then
+        local label = string.format("%03d/%03d:%d  %s  %s", chapter.index, #book.chapters, line_number, chapter.title, search_snippet(line))
+        choices[#choices + 1] = {
+          index = chapter.index,
+          line = line_number,
+          column = math.max(0, start_col - 1),
+          label = label,
+          text = label,
+          preview = {
+            text = chapter_excerpt(chapter, line_number, 4),
+            ft = config.get().filetype,
+          },
+        }
+      end
+    end
+  end
+
+  return choices
+end
+
+function M.search()
+  local book = state.current_book()
+  if not book then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local original_buf = vim.api.nvim_get_current_buf()
+  picker.input({ prompt = "Search EPUB book: " }, function(query)
+    if not query or util.trim(query) == "" then
+      return
+    end
+
+    local choices = search_choices(book, query)
+    if #choices == 0 then
+      notify("No EPUB search matches: " .. query, vim.log.levels.WARN)
+      return
+    end
+
+    picker.pick({
+      source = "epub_reader_search",
+      title = "EPUB book search",
+      prompt = "EPUB book search",
+      items = choices,
+      preview = true,
+      confirm = function(choice)
+        storage.save_position(original_buf)
+        open_chapter(book, choice.index, { line = choice.line, column = choice.column or 0 })
+      end,
+    })
+  end)
+end
+
 local function table_at_or_near_cursor(buf, line)
   local tables = vim.b[buf].epub_reader_tables or {}
   for _, table_info in ipairs(tables) do
@@ -401,6 +589,7 @@ function M.open_table()
     title_pos = "center",
   })
 
+  layout.set_win_option(win, "winhl", "FloatBorder:EpubReaderTableBorder,FloatTitle:EpubReaderTableTitle")
   layout.set_win_option(win, "wrap", false)
   layout.set_win_option(win, "linebreak", false)
   layout.set_win_option(win, "sidescroll", 1)
@@ -521,21 +710,33 @@ function M.toggle_margins()
   notify("EPUB reader margins " .. (state.margins_enabled and "enabled" or "disabled"))
 end
 
+local function map_label(value, fallback)
+  if value == nil or value == false then
+    return fallback
+  end
+  if type(value) == "table" then
+    return table.concat(value, " or ")
+  end
+  return tostring(value)
+end
+
 function M.help()
   local maps = config.get().keymaps or {}
+  local search_map = map_label(maps.search, ":EpubReaderSearch")
   local lines = {
     "epub-reader.nvim",
     "",
-    string.format("%s / %s  next / previous chapter", maps.next or "]c", maps.prev or "[c"),
-    string.format("%s  book table of contents", maps.toc or "gt"),
-    string.format("%s  current chapter outline", maps.chapter_toc or "gT"),
-    string.format("%s  follow link under cursor", maps.link or "<CR>"),
-    string.format("%s  follow link under mouse", maps.mouse_link or "<2-LeftMouse>"),
-    string.format("%s  toggle cursor navigation mode", maps.toggle_cursor or "C"),
-    string.format("%s  open table near cursor in a wide popup", maps.table or "T"),
-    string.format("%s / %s  scroll viewport down / up", "j or <Down>", "k or <Up>"),
-    string.format("%s  open image on current line", maps.image or "gi"),
-    string.format("%s / %s  wider / narrower reader", "+ or =", "-"),
+    string.format("%s / %s  next / previous chapter", map_label(maps.next, "]c"), map_label(maps.prev, "[c")),
+    string.format("%s  book table of contents", map_label(maps.toc, "gt")),
+    string.format("%s  current chapter outline", map_label(maps.chapter_toc, "gT")),
+    string.format("%s  search across the book", search_map),
+    string.format("%s  follow link under cursor", map_label(maps.link, "<CR>")),
+    string.format("%s  follow link under mouse", map_label(maps.mouse_link, "<2-LeftMouse>")),
+    string.format("%s  toggle cursor navigation mode", map_label(maps.toggle_cursor, "C")),
+    string.format("%s  open table near cursor in a wide popup", map_label(maps.table, "T")),
+    string.format("%s / %s  scroll viewport down / up", map_label(maps.scroll_down, "j or <Down>"), map_label(maps.scroll_up, "k or <Up>")),
+    string.format("%s  open image on current line", map_label(maps.image, "gi")),
+    string.format("%s / %s  wider / narrower reader", map_label(maps.width_increase, "+ or ="), map_label(maps.width_decrease, "-")),
     ":EpubReaderToggleCursor  toggle cursor navigation mode",
     ":EpubReaderToggleMargins  toggle side margins for full-width reading",
     "zl / zh  scroll horizontally inside table popup",
@@ -567,6 +768,8 @@ function M.help()
     title = " EPUB reader help ",
     title_pos = "center",
   })
+
+  layout.set_win_option(win, "winhl", "FloatTitle:EpubReaderHelpTitle")
 
   local function close()
     if vim.api.nvim_win_is_valid(win) then

@@ -27,34 +27,16 @@ end
 function M.setup(buf)
   local maps = config.get().keymaps or {}
 
-  if maps.next then
-    vim.keymap.set("n", maps.next, action("next_chapter"), { buffer = buf, desc = "Next EPUB chapter" })
-  end
-  if maps.prev then
-    vim.keymap.set("n", maps.prev, action("prev_chapter"), { buffer = buf, desc = "Previous EPUB chapter" })
-  end
-  if maps.toc then
-    vim.keymap.set("n", maps.toc, action("toc"), { buffer = buf, desc = "EPUB book table of contents" })
-  end
-  if maps.chapter_toc then
-    vim.keymap.set("n", maps.chapter_toc, action("chapter_toc"), { buffer = buf, desc = "EPUB chapter outline" })
-  end
-  if maps.image then
-    vim.keymap.set("n", maps.image, action("open_image"), { buffer = buf, desc = "Open EPUB image" })
-  end
-  if maps.link then
-    vim.keymap.set("n", maps.link, action("follow_link"), { buffer = buf, desc = "Follow EPUB link" })
-  end
-  if maps.mouse_link then
-    vim.keymap.set("n", maps.mouse_link, action("follow_link_at_mouse"), { buffer = buf, desc = "Follow EPUB link under mouse" })
-  end
-  if maps.table then
-    vim.keymap.set("n", maps.table, action("open_table"), { buffer = buf, desc = "Open EPUB table" })
-  end
-  if maps.help then
-    vim.keymap.set("n", maps.help, action("help"), { buffer = buf, desc = "EPUB reader help" })
-  end
-
+  set_many(buf, maps.next, action("next_chapter"), "Next EPUB chapter")
+  set_many(buf, maps.prev, action("prev_chapter"), "Previous EPUB chapter")
+  set_many(buf, maps.toc, action("toc"), "EPUB book table of contents")
+  set_many(buf, maps.chapter_toc, action("chapter_toc"), "EPUB chapter outline")
+  set_many(buf, maps.search, action("search"), "Search EPUB book")
+  set_many(buf, maps.image, action("open_image"), "Open EPUB image")
+  set_many(buf, maps.link, action("follow_link"), "Follow EPUB link")
+  set_many(buf, maps.mouse_link, action("follow_link_at_mouse"), "Follow EPUB link under mouse")
+  set_many(buf, maps.table, action("open_table"), "Open EPUB table")
+  set_many(buf, maps.help, action("help"), "EPUB reader help")
   set_many(buf, maps.width_increase, action("increase_width"), "Increase EPUB reader width")
   set_many(buf, maps.width_decrease, action("decrease_width"), "Decrease EPUB reader width")
 

@@ -24,6 +24,7 @@ M.defaults = {
   sanitize_image_paths = true,
   integrations = {
     snacks_image = true,
+    snacks_picker = true,
     render_markdown = true,
   },
   keymaps = {
@@ -31,6 +32,7 @@ M.defaults = {
     prev = "[c",
     toc = "gt",
     chapter_toc = "gT",
+    search = false,
     image = "gi",
     link = "<CR>",
     mouse_link = "<2-LeftMouse>",

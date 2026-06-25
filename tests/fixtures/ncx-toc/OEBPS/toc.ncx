@@ -1,0 +1,14 @@
+<ncx><navMap>
+  <navPoint id="p1" playOrder="1">
+    <navLabel><text>NCX Part One</text></navLabel>
+    <content src="Text/ch1.xhtml"/>
+    <navPoint id="p1s1" playOrder="2">
+      <navLabel><text>NCX Section</text></navLabel>
+      <content src="Text/ch1.xhtml#ncx-section"/>
+    </navPoint>
+  </navPoint>
+  <navPoint id="p2" playOrder="3">
+    <navLabel><text>NCX Part Two</text></navLabel>
+    <content src="Text/ch2.xhtml"/>
+  </navPoint>
+</navMap></ncx>

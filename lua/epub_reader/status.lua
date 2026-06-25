@@ -3,6 +3,8 @@ local state = require("epub_reader.state")
 
 local M = {}
 
+local highlight_augroup = vim.api.nvim_create_augroup("epub-reader-highlights", { clear = false })
+
 local function clamp(value, min, max)
   value = tonumber(value) or min
   if value < min then
@@ -122,10 +124,29 @@ function M.update(win)
   pcall(vim.cmd, "redrawstatus!")
 end
 
+local function set_default_highlight(group, spec)
+  spec = vim.tbl_extend("force", { default = true }, spec)
+  pcall(vim.api.nvim_set_hl, 0, group, spec)
+end
+
+local function define_highlights()
+  set_default_highlight("EpubReaderWinbar", { fg = "#f97316" })
+  set_default_highlight("EpubReaderWinbarProgress", { fg = "#f97316", bold = true })
+  set_default_highlight("EpubReaderLink", { link = "Underlined" })
+  set_default_highlight("EpubReaderTocCurrent", { fg = "#f97316", bold = true })
+  set_default_highlight("EpubReaderTocRead", { link = "DiagnosticOk" })
+  set_default_highlight("EpubReaderTableBorder", { link = "FloatBorder" })
+  set_default_highlight("EpubReaderTableTitle", { link = "Title" })
+  set_default_highlight("EpubReaderHelpTitle", { link = "Title" })
+end
+
 function M.create_highlights()
-  vim.cmd("highlight default link EpubReaderLink Underlined")
-  vim.api.nvim_set_hl(0, "EpubReaderWinbar", { fg = "#f97316" })
-  vim.api.nvim_set_hl(0, "EpubReaderWinbarProgress", { fg = "#f97316", bold = true })
+  define_highlights()
+  vim.api.nvim_clear_autocmds({ group = highlight_augroup })
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = highlight_augroup,
+    callback = define_highlights,
+  })
 end
 
 return M

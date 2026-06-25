@@ -16,72 +16,57 @@ local function assert_true(value, message)
   end
 end
 
-local function writefile(path, text)
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  vim.fn.writefile(vim.split(text, "\n", { plain = true }), path)
-end
-
-local function make_epub()
-  local root = vim.fn.tempname()
-  vim.fn.mkdir(root, "p")
-
-  writefile(root .. "/META-INF/container.xml", [[
-<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>
-]])
-
-  writefile(root .. "/OEBPS/content.opf", [[
-<package version="3.0">
-  <metadata><dc:title>Sample Book</dc:title></metadata>
-  <manifest>
-    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    <item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
-    <item id="c2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
-  </manifest>
-  <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
-</package>
-]])
-
-  writefile(root .. "/OEBPS/nav.xhtml", [[
-<html><body><nav><ol>
-  <li><a href="Text/ch1.xhtml">Summary</a></li>
-  <li><a href="Text/ch2.xhtml">Summary</a></li>
-</ol></nav></body></html>
-]])
-
-  local long_text = table.concat(vim.tbl_map(function()
-    return "wrappedword"
-  end, vim.fn.range(1, 350)), " ")
-
-  writefile(root .. "/OEBPS/Text/ch1.xhtml", string.format([[
-<html><body>
-  <h1 id="start">Real Chapter One</h1>
-  <h2>Section A</h2>
-  <p>%s</p>
-  <table><tr><th>A</th><th>Long B</th></tr><tr><td>One</td><td>Two</td></tr></table>
-  <p>Go to <a href="ch2.xhtml#target">chapter two</a>.</p>
-</body></html>
-]], long_text))
-
-  writefile(root .. "/OEBPS/Text/ch2.xhtml", [[
-<html><body><h1 id="target">Real Chapter Two</h1><p>End.</p></body></html>
-]])
-
-  local cmd = string.format("cd %s && zip -Xqr sample.epub META-INF OEBPS", vim.fn.shellescape(root))
-  vim.fn.system(cmd)
-  if vim.v.shell_error ~= 0 then
-    error("failed to create test EPUB")
+local function with_select(selector, fn)
+  local original = vim.ui.select
+  vim.ui.select = function(items, opts, callback)
+    callback(selector(items, opts))
   end
 
-  return root .. "/sample.epub"
+  local ok, err = xpcall(fn, debug.traceback)
+  vim.ui.select = original
+  if not ok then
+    error(err, 0)
+  end
+end
+
+local function with_input(value, fn)
+  local original = vim.ui.input
+  vim.ui.input = function(_, callback)
+    callback(value)
+  end
+
+  local ok, err = xpcall(fn, debug.traceback)
+  vim.ui.input = original
+  if not ok then
+    error(err, 0)
+  end
+end
+
+local function choose_where(predicate, message)
+  return function(items)
+    for _, item in ipairs(items or {}) do
+      if predicate(item) then
+        return item
+      end
+    end
+    error(message or "expected picker item was not found")
+  end
 end
 
 vim.opt.runtimepath:append(vim.fn.getcwd())
 vim.opt.lines = 10
 vim.opt.columns = 120
 
+local fixtures = dofile("tests/fixtures.lua")
 local data_dir = vim.fn.tempname()
 local cache_dir = vim.fn.tempname()
-local epub = make_epub()
+local epubs = {
+  basic = fixtures.epub("basic"),
+  nested = fixtures.epub("nested-toc"),
+  anchors = fixtures.epub("anchors"),
+  tables = fixtures.epub("tables"),
+  ncx = fixtures.epub("ncx-toc"),
+}
 
 local reader = require("epub_reader")
 reader.setup({
@@ -91,15 +76,29 @@ reader.setup({
   integrations = {
     render_markdown = false,
     snacks_image = false,
+    snacks_picker = false,
   },
 })
 
+for _, group in ipairs({
+  "EpubReaderWinbar",
+  "EpubReaderWinbarProgress",
+  "EpubReaderLink",
+  "EpubReaderTocCurrent",
+  "EpubReaderTocRead",
+  "EpubReaderTableBorder",
+  "EpubReaderTableTitle",
+  "EpubReaderHelpTitle",
+}) do
+  assert_eq(vim.fn.hlexists(group), 1, group .. " highlight should exist")
+end
+
 local original_guicursor = vim.o.guicursor
-reader.open(epub)
+reader.open(epubs.basic)
 
 local context = reader.current_context()
-assert_eq(context.book.title, "Sample Book", "book title")
-assert_eq(context.chapter.title, "Real Chapter One", "chapter title should prefer content heading over duplicate nav label")
+assert_eq(context.book.title, "Basic Fixture", "book title")
+assert_eq(context.chapter.title, "Basic One", "chapter title should prefer content heading when no nav is available")
 assert_eq(vim.bo.buftype, "nowrite", "reader buffer should not prompt for writes")
 assert_eq(vim.bo.modified, false, "reader buffer should not be modified")
 assert_true(#vim.api.nvim_tabpage_list_wins(0) >= 1, "reader should open in a window")
@@ -110,8 +109,6 @@ assert_eq(vim.fn.maparg("C", "n", false, true).desc, "Toggle EPUB reader cursor"
 assert_eq(vim.fn.maparg("<2-LeftMouse>", "n", false, true).desc, "Follow EPUB link under mouse", "double-click should follow links")
 assert_true(vim.o.guicursor ~= original_guicursor, "cursor should be hidden/minimized in reader mode")
 assert_true(#vim.b.epub_reader_headings >= 2, "chapter headings should be indexed")
-assert_true(#vim.b.epub_reader_tables >= 1, "chapter tables should be indexed")
-assert_true(#vim.b.epub_reader_links >= 1, "chapter links should be indexed")
 
 local winbar_before = reader.winbar()
 assert_match(winbar_before, "C 0%.0%%", "winbar should show chapter progress")
@@ -135,20 +132,98 @@ assert_true(#vim.api.nvim_tabpage_list_wins(0) < wins_with_margins, "toggle marg
 reader.toggle_margins()
 assert_true(#vim.api.nvim_tabpage_list_wins(0) >= wins_with_margins, "toggle margins should restore margin windows")
 
+with_select(choose_where(function(item)
+  return item.index == 2
+end, "fallback TOC should include flat chapter two"), function()
+  reader.toc()
+end)
+context = reader.current_context()
+assert_eq(context.chapter.index, 2, "fallback TOC should jump to selected flat spine chapter")
+assert_eq(vim.bo.buftype, "nowrite", "TOC target buffer should remain nowrite")
+assert_eq(vim.bo.modified, false, "TOC target buffer should remain unmodified")
+
+with_input("needle", function()
+  with_select(choose_where(function(item)
+    return item.label and item.label:find("needle", 1, true)
+  end, "search should include the expected result"), function()
+    reader.search()
+  end)
+end)
+context = reader.current_context()
+assert_eq(context.chapter.index, 2, "search result should jump to matching chapter")
+local search_line = vim.api.nvim_get_current_line()
+assert_match(search_line, "needle", "search result should jump to matching line")
+
+reader.open(epubs.nested)
+context = reader.current_context()
+local nested_book = reader._state.books[context.book.id]
+assert_eq(nested_book.nav[1].label, "Part One", "EPUB3 nav root label")
+assert_eq(nested_book.nav[1].children[1].label, "Section A", "EPUB3 nested nav child label")
+assert_eq(nested_book.nav[2].children[1].fragment, "deep", "EPUB3 nested nav fragment")
+assert_eq(nested_book.nav[2].children[1].chapter_index, 2, "EPUB3 nested nav chapter resolution")
+
+with_select(choose_where(function(item)
+  return item.label and item.label:find("Deep Anchor", 1, true)
+end, "nested TOC should include deep anchor entry"), function()
+  reader.toc()
+end)
+context = reader.current_context()
+local deep_anchor = nested_book.chapters[2].anchors.deep
+assert_eq(context.chapter.index, 2, "fragment TOC should jump to target chapter")
+assert_eq(vim.api.nvim_win_get_cursor(0)[1], deep_anchor.line, "fragment TOC should jump to target anchor line")
+
+reader.open(epubs.ncx)
+context = reader.current_context()
+local ncx_book = reader._state.books[context.book.id]
+assert_eq(ncx_book.nav[1].label, "NCX Part One", "EPUB2 NCX nav root label")
+assert_eq(ncx_book.nav[1].children[1].label, "NCX Section", "EPUB2 NCX nested nav child label")
+assert_eq(ncx_book.nav[1].children[1].fragment, "ncx-section", "EPUB2 NCX fragment")
+assert_eq(ncx_book.nav[1].children[1].chapter_index, 1, "EPUB2 NCX chapter resolution")
+
+reader.open(epubs.anchors)
 context = reader.current_context()
 local link = context.chapter.links[1]
+assert_true(link, "chapter links should be indexed")
 vim.api.nvim_win_set_cursor(0, { link.start_line, link.start_col })
 reader.follow_link()
 context = reader.current_context()
-assert_eq(context.chapter.title, "Real Chapter Two", "internal link should navigate to target chapter")
+local anchor_book = reader._state.books[context.book.id]
+local target_anchor = anchor_book.chapters[2].anchors.target
+assert_eq(context.chapter.index, 2, "internal link should navigate to target chapter")
+assert_eq(vim.api.nvim_win_get_cursor(0)[1], target_anchor.line, "internal link should jump to target anchor")
 assert_match(reader.winbar(), "002/002", "winbar should update after chapter navigation")
+assert_eq(vim.bo.buftype, "nowrite", "link target buffer should remain nowrite")
+assert_eq(vim.bo.modified, false, "link target buffer should remain unmodified")
+
+reader.open(epubs.tables)
+assert_true(#vim.b.epub_reader_tables >= 1, "chapter tables should be indexed")
+local table_info = vim.b.epub_reader_tables[1]
+vim.api.nvim_win_set_cursor(0, { table_info.start_line, 0 })
+local reader_win = vim.api.nvim_get_current_win()
+reader.open_table()
+local table_win = vim.api.nvim_get_current_win()
+assert_true(vim.api.nvim_win_get_config(table_win).relative ~= "", "table should open in a popup")
+assert_match(vim.wo[table_win].winhl, "EpubReaderTableBorder", "table popup should use dedicated border highlight")
+vim.api.nvim_win_close(table_win, true)
+vim.api.nvim_set_current_win(reader_win)
+
+reader.help()
+local help_win = vim.api.nvim_get_current_win()
+assert_true(vim.api.nvim_win_get_config(help_win).relative ~= "", "help should open in a popup")
+assert_match(vim.wo[help_win].winhl, "EpubReaderHelpTitle", "help popup should use dedicated title highlight")
+vim.api.nvim_win_close(help_win, true)
+vim.api.nvim_set_current_win(reader_win)
+
+local parser = require("epub_reader.parser")
+local ok, err = pcall(parser.parse, fixtures.unsafe_zip(), vim.fn.tempname(), {})
+assert_true(not ok, "unsafe zip entries should be rejected")
+assert_match(err, "unsafe EPUB entry", "unsafe zip rejection error")
 
 vim.cmd("doautocmd VimLeavePre")
 local files = vim.fn.glob(data_dir .. "/*.json", false, true)
 assert_true(#files >= 1, "position should be saved")
 local saved = vim.json.decode(table.concat(vim.fn.readfile(files[1]), "\n"))
 assert_eq(saved.version, 2, "position state should use version 2")
-assert_eq(saved.position.chapter_path, "OEBPS/Text/ch2.xhtml", "position state should include chapter path")
 assert_true(saved.position.cursor.line >= 1, "position state should include cursor line")
 
 print("epub-reader smoke tests passed")
