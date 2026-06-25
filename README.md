@@ -1,14 +1,31 @@
-# epub-reader.nvim
+# epub-reader.nvim — EPUB reading inside Neovim
 
-A small EPUB reader for Neovim designed to work with `piovim.nvim` and existing Markdown image renderers such as `image.nvim`.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-It opens EPUBs directly, extracts assets to Neovim's cache, renders chapters into ordinary Markdown-like Neovim buffers, and emits EPUB images as Markdown image links so your current image setup can render diagrams inline.
+Open EPUB files in Neovim, render chapters as Markdown-like buffers, and keep the reading experience compatible with normal Neovim navigation, image plugins, and agent tools.
+
+```vim
+:EpubReaderOpen ~/Books/MyBook.epub
+" read, jump through the TOC, follow links, and resume later
+```
+
+## Features
+
+- **Centered reader window** — chapters open at a configurable width with optional side margins.
+- **Cursorless reading mode** — `j`/`k` scroll the viewport by default; `C` toggles cursor navigation.
+- **Real EPUB navigation** — EPUB3 nav and EPUB2 NCX hierarchies power the book TOC when available.
+- **Links and anchors** — `<CR>` and double-click follow internal links, anchors, and external HTTP links.
+- **Book search** — `:EpubReaderSearch` searches all rendered chapter lines and jumps to a result.
+- **Tables and images** — tables stay in flow with a wide popup option; images become Markdown image links.
+- **Agent-friendly buffers** — generated chapters are `buftype=nowrite`, readonly, and easy for `piovim.nvim` to inspect.
 
 ## Install
 
+With lazy.nvim:
+
 ```lua
 {
-  "yourname/epub-reader.nvim",
+  "lukemelnik/epub-reader.nvim",
   opts = {},
   config = function(_, opts)
     require("epub_reader").setup(opts)
@@ -16,163 +33,163 @@ It opens EPUBs directly, extracts assets to Neovim's cache, renders chapters int
 }
 ```
 
-## Usage
+## Quick start
 
 ```vim
 :EpubReaderOpen ~/Books/MyBook.epub
 ```
 
-Aliases/commands:
+Default reading keys:
 
-- `:EpubReaderOpen <path>` opens an EPUB
-- `:EpubOpen <path>` compatibility alias
-- `:EpubReaderNext` / `:EpubReaderPrev` navigate chapters
-- `:EpubReaderToc` opens the book table of contents
-- `:EpubReaderChapterToc` opens the current chapter outline
-- `:EpubReaderSearch` searches all rendered chapters
-- `:EpubReaderOpenTable` opens the table near the cursor in a wide popup
-- `:EpubReaderOpenImage` opens the image on the current line externally
-- `:EpubReaderFollowLink` follows the link under the cursor
-- `:EpubReaderHelp` shows in-reader key help
-- `:EpubReaderWider` / `:EpubReaderNarrower` adjust the centered reader width
-- `:EpubReaderToggleCursor` toggles cursorless scrolling vs cursor navigation
-- `:EpubReaderToggleMargins` toggles side margins for full-width reading
+| Key | Action |
+| --- | --- |
+| `]c` / `[c` | Next / previous chapter |
+| `gt` | Book table of contents |
+| `gT` | Current chapter outline |
+| `<CR>` | Follow link under cursor |
+| `<2-LeftMouse>` | Follow link under mouse |
+| `j` / `<Down>` | Scroll viewport down |
+| `k` / `<Up>` | Scroll viewport up |
+| `C` | Toggle cursor navigation mode |
+| `T` | Open table near cursor in a wide popup |
+| `gi` | Open image on current line |
+| `?` | Show in-reader help |
+| `+` / `=` / `-` | Adjust reader width |
 
-Default in-buffer maps:
+Book search is intentionally unmapped so it does not replace normal `/` search. Use `:EpubReaderSearch`, or set `keymaps.search` if a buffer-local mapping is desired.
 
-- `]c` next chapter
-- `[c` previous chapter
-- `gt` book table of contents
-- `gT` current chapter outline
-- book search is unmapped by default; use `:EpubReaderSearch` or set `keymaps.search`
-- `T` open table near cursor in a wide popup
-- `gi` open image on current line externally
-- `<CR>` follow link under cursor
-- double-click a link to follow it with the mouse
-- `C` toggle cursor navigation mode
-- `j` / `<Down>` scroll viewport down one line
-- `k` / `<Up>` scroll viewport up one line
-- `?` show in-reader help
-- `+` / `=` increase reader width (decrease margins)
-- `-` decrease reader width (increase margins)
+## Commands
 
-## Reader width and resume
+| Command | Description |
+| --- | --- |
+| `:EpubReaderOpen <path>` | Open an EPUB |
+| `:EpubOpen <path>` | Compatibility alias for `:EpubReaderOpen` |
+| `:EpubReaderNext` / `:EpubReaderPrev` | Navigate chapters |
+| `:EpubReaderToc` | Open the book table of contents |
+| `:EpubReaderChapterToc` | Open the current chapter outline |
+| `:EpubReaderSearch` | Search all rendered chapters |
+| `:EpubReaderOpenTable` | Open the table near the cursor in a wide popup |
+| `:EpubReaderOpenImage` | Open the image on the current line |
+| `:EpubReaderFollowLink` | Follow the link under the cursor |
+| `:EpubReaderWider` / `:EpubReaderNarrower` | Adjust centered reader width |
+| `:EpubReaderToggleCursor` | Toggle cursorless scrolling / cursor navigation |
+| `:EpubReaderToggleMargins` | Toggle side margins for full-width reading |
+| `:EpubReaderHelp` | Show in-reader key help |
 
-Chapters open in a real centered reader window whose width defaults to 88 columns. When there is room, scratch margin windows are placed on either side; there is no floating overlay, so input always goes to the visible chapter buffer. Margin windows auto-skip during window navigation, and `:EpubReaderToggleMargins` removes/restores them when you want full width. A reader-only top winbar shows the current chapter plus dynamically updated progress with one decimal place: `C` for current chapter progress and `B` for whole-book progress. The winbar uses dedicated highlight groups so colorschemes can override it. By default the reader uses cursorless scrolling: `j`/`k` scroll the viewport one line at a time and the cursor is minimized/hidden; `:EpubReaderToggleCursor` switches back to cursor navigation. Mouse selection still works because the EPUB is a normal Neovim buffer. The chapter buffer text is not rewritten for wrapping; Neovim wraps in the centered reader window.
+## How it works
 
-Width changes made with `+`, `=`, `-`, `:EpubReaderWider`, or `:EpubReaderNarrower` are persisted globally in `stdpath("data")/epub-reader/settings.json`.
+EPUB files are ZIP archives. `epub-reader.nvim` extracts each book into Neovim's cache, renders spine chapters into Markdown-like buffers, and keeps EPUB metadata in memory for navigation.
 
-Reading position is persisted per EPUB in `stdpath("data")/epub-reader/<book-id>.json`, including source path, chapter index/path/href, cursor line/column, and the saved window view/topline when available. The position is saved on buffer leave, Vim exit, chapter navigation, and throttled cursor movement, then restored when reopening the EPUB.
+Generated chapter buffers are normal listed buffers with:
 
-## Links, tables, and TOCs
+- stable cache-path names ending in `.md`
+- `buftype=nowrite`, so Neovim never prompts to save rendered chapter text
+- `readonly` and `nomodifiable`, so accidental edits do not mark the book dirty
+- `filetype=markdown`, so Markdown image integrations can render image links
 
-The book table of contents remains on `gt` and marks the current chapter with `▶` and read chapters with `✓`, for example `▶ ✓ 006/014  Chapter title`. EPUB3 nav and EPUB2 NCX hierarchies are preserved, so nested TOC entries are indented and fragment targets jump to the matching anchor when available. If the EPUB nav is missing or cannot be resolved, the TOC falls back to the flat spine chapter list. Opening the TOC preserves the current cursor/view unless you choose a chapter.
+Reading position is persisted per EPUB in `stdpath("data")/epub-reader/<book-id>.json`, including chapter, cursor, and window view/topline when available.
 
-The current chapter outline is available on `gT`. It lists headings in the open chapter and jumps only when you select one. `:EpubReaderSearch` prompts for a query, searches all rendered chapter lines with simple smart-case matching, and jumps to the selected result.
+## TOC, links, and search
 
-Large inline tables stay in the normal reader flow without resizing the reader. Press `T` on or near a table to open just that table in a wider no-wrap popup; use `zl` / `zh` inside the popup for horizontal scrolling.
+The book TOC uses EPUB3 nav or EPUB2 NCX hierarchy when available. Nested entries are indented, current chapters are marked with `▶`, read chapters with `✓`, and entries with fragments jump to the resolved anchor. If navigation data is missing or invalid, the TOC falls back to the flat spine chapter list.
 
-EPUB links are tracked while parsing/rendering and displayed as clean linked text rather than full Markdown links. Press `<CR>` on a link or double-click it with the mouse to:
+Links are rendered as clean text rather than full Markdown links. Press `<CR>` on a link or double-click it to:
 
 - open `http(s)` links with `vim.ui.open`
 - jump to internal chapter links
-- jump to same-chapter or cross-chapter anchors when the EPUB exposes usable `id`/`name` anchors
+- jump to same-chapter or cross-chapter anchors when the EPUB exposes usable `id` or `name` anchors
 
-## Piovim behavior
+`:EpubReaderSearch` prompts for a query, searches all rendered chapter lines with simple smart-case matching, and jumps to the selected result.
 
-Each visited chapter is a normal listed Neovim buffer with:
+## Companion plugins
 
-- a stable cache-path buffer name ending in `.md`
-- `buftype=nowrite`, so Neovim never prompts to save generated chapter text
-- `filetype=markdown`, so Markdown image integrations can render images
-- `readonly`/`nomodifiable`, so the chapter text is not accidentally edited
+`epub-reader.nvim` has no required plugin dependencies, but it pairs well with:
 
-The chapter buffers are generated in memory. They are not written as converted Markdown files unless you explicitly write them yourself.
+- [`piovim.nvim`](https://github.com/lukemelnik/piovim.nvim) — lets Pi inspect the current chapter through normal Neovim buffers.
+- [`image.nvim`](https://github.com/3rd/image.nvim) or other Markdown image renderers — display extracted EPUB images from Markdown image links.
+- [`render-markdown.nvim`](https://github.com/MeanderingProgrammer/render-markdown.nvim) — optional Markdown rendering polish.
+- [`snacks.nvim`](https://github.com/folke/snacks.nvim) — optional image hover and picker integration.
 
-Piovim can read the current chapter text via its normal `nvim_read_buffer` tool. Images/diagrams appear as Markdown image links pointing at extracted EPUB assets; your image renderer can display them visually in Neovim.
+If `Snacks.picker` is available and `integrations.snacks_picker` is enabled, `gt`, `gT`, and `:EpubReaderSearch` use Snacks pickers with lightweight previews. Otherwise they fall back to `vim.ui.select`.
 
-## Config
+## Configuration
+
+Minimal setup:
+
+```lua
+require("epub_reader").setup()
+```
+
+Common options:
 
 ```lua
 require("epub_reader").setup({
-  auto_open = false,
-  cache_dir = vim.fn.stdpath("cache") .. "/epub-reader",
-  data_dir = vim.fn.stdpath("data") .. "/epub-reader",
-  filetype = "markdown",
-  conceallevel = 2,
-  reader_width = 88, -- max centered reader width; max_width is accepted as an alias
-  reader_width_min = 40,
-  reader_width_max = 160,
-  reader_width_step = 4,
+  reader_width = 88,
   margins = true,
-  cursor = false, -- default cursorless reader mode
-  hide_cursor = true,
-  hidden_guicursor = "a:ver1-blinkwait0-blinkon0-blinkoff0",
-  smooth_scroll = true,
-  scroll_navigation = true, -- j/k scroll the viewport instead of moving the cursor
-  scrolloff = 3,
-  status_bar = true, -- top winbar with chapter + C/B progress
-  table_popup_padding = 4,
-  position_save_delay = 1000,
-  image_link_style = "plain", -- "plain" or "angle"
-  sanitize_image_paths = true, -- creates safe cached symlinks for Markdown/image.nvim
+  cursor = false,
+  scroll_navigation = true,
+  status_bar = true,
   integrations = {
     snacks_image = true,
     snacks_picker = true,
     render_markdown = true,
   },
   keymaps = {
-    next = "]c",
-    prev = "[c",
     toc = "gt",
     chapter_toc = "gT",
-    search = false, -- set to "/" or another key if you want a search mapping
-    image = "gi",
+    search = false, -- set to "/" or another key if wanted
     link = "<CR>",
-    mouse_link = "<2-LeftMouse>", -- double-click follows links; drag selection still works
+    mouse_link = "<2-LeftMouse>",
     table = "T",
-    help = "?",
-    width_increase = { "+", "=" },
-    width_decrease = "-",
-    scroll_down = { "j", "<Down>" },
-    scroll_up = { "k", "<Up>" },
+    image = "gi",
     toggle_cursor = "C",
-    toggle_margins = false, -- set to a key like "<localleader>m" if wanted
-    navigate_left = "<C-h>", -- closes/skips margins before tmux-aware navigation
-    navigate_right = "<C-l>",
+    toggle_margins = false,
   },
 })
 ```
 
-## Healthcheck
+Mappings accept `false`, a string, or a list of strings.
+
+Full defaults live in [`lua/epub_reader/config.lua`](lua/epub_reader/config.lua), and detailed help is available in [`doc/epub-reader.nvim.txt`](doc/epub-reader.nvim.txt).
+
+## Highlight groups
+
+All highlight groups are defined with default values so colorschemes or user config can override them:
+
+- `EpubReaderWinbar`
+- `EpubReaderWinbarProgress`
+- `EpubReaderLink`
+- `EpubReaderTocCurrent`
+- `EpubReaderTocRead`
+- `EpubReaderTableBorder`
+- `EpubReaderTableTitle`
+- `EpubReaderHelpTitle`
+
+## Requirements
+
+- Neovim 0.10+
+- `unzip`
+- Optional: `snacks.nvim`, `render-markdown.nvim`, and a Markdown image renderer
+
+Run the healthcheck with:
 
 ```vim
 :checkhealth epub_reader
 ```
 
-Checks Neovim version, `unzip`, external-link support, and optional integrations including Snacks image/picker support.
-
-## Optional Snacks picker integration
-
-If `Snacks.picker` is available and `integrations.snacks_picker` is not disabled, `gt`, `gT`, and `:EpubReaderSearch` use Snacks pickers. TOC and search items include lightweight previews. Without Snacks, epub-reader.nvim falls back to `vim.ui.select`.
-
-## Highlight groups
-
-- `EpubReaderWinbar` and `EpubReaderWinbarProgress` for the reader winbar
-- `EpubReaderLink` for EPUB links
-- `EpubReaderTocCurrent` and `EpubReaderTocRead` for TOC markers in picker UIs
-- `EpubReaderTableBorder` and `EpubReaderTableTitle` for table popups
-- `EpubReaderHelpTitle` for the help popup title
-
 ## Development
 
-Source fixture folders live under `tests/fixtures/` and are zipped at test runtime.
+Fixture source folders live under `tests/fixtures/` and are zipped at test runtime.
 
 ```sh
 git diff --check
 nvim --headless -u NONE -l tests/smoke.lua
 nvim --headless -u NONE +'set rtp+=.' +'checkhealth epub_reader' +qa
 ```
+
+## License
+
+MIT
 
 ## Credits
 
