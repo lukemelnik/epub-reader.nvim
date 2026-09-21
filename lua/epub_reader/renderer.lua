@@ -272,8 +272,12 @@ render_math_node = function(node)
   end
   if tag == "semantics" then
     for _, child in ipairs(xml.children(node)) do
-      local child_tag = child.type == "element" and xml.local_name(child.tag) or ""
-      if child_tag ~= "annotation" and child_tag ~= "annotation-xml" then
+      if child.type == "element" then
+        local child_tag = xml.local_name(child.tag)
+        if child_tag ~= "annotation" and child_tag ~= "annotation-xml" then
+          return render_math_node(child)
+        end
+      elseif child.type == "text" and util.collapse_space(child.text or "") ~= "" then
         return render_math_node(child)
       end
     end

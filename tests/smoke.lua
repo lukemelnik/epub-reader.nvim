@@ -203,6 +203,14 @@ assert_true(not exported_note:find("Type: note", 1, true), "Markdown export shou
 assert_true(not exported_note:find("epub-reader:note", 1, true), "Markdown export should not include internal note markers")
 assert_true(#annotations.at_cursor(vim.api.nvim_get_current_buf()) >= 1, "note should be discoverable at the cursor")
 
+local valid_records = vim.fn.readfile(note_store.annotations_file)
+vim.fn.writefile(vim.list_extend(vim.deepcopy(valid_records), { "{ malformed" }), note_store.annotations_file)
+local corrupted_records = table.concat(vim.fn.readfile(note_store.annotations_file), "\n")
+local malformed_ok = pcall(annotations.upsert, current_book, saved_notes[1])
+assert_true(not malformed_ok, "malformed annotation records should block rewrites")
+assert_eq(table.concat(vim.fn.readfile(note_store.annotations_file), "\n"), corrupted_records, "malformed annotation records should be preserved for recovery")
+vim.fn.writefile(valid_records, note_store.annotations_file)
+
 local moved_dir = vim.fn.tempname()
 vim.fn.mkdir(moved_dir, "p")
 local moved_epub = moved_dir .. "/Moved Fixture.epub"
@@ -358,6 +366,7 @@ assert_match(math_text, "y_w", "MathML subscripts should render compactly")
 assert_match(math_text, "y_l", "MathML losing-response subscript should render compactly")
 assert_match(math_text, "s_w = r%(x, y_w%)", "MathML scores should render readable function calls")
 assert_match(math_text, "r_θ%(x, y_w%) %- r_θ%(x, y_l%)", "MathML reward formula should render readable subscripts and operators")
+assert_match(math_text, "z_1 = 7", "pretty-printed MathML semantics should skip indentation and annotations")
 assert_true(not math_text:find("y w", 1, true), "MathML should not flatten subscripts with spaces")
 
 reader.open(epubs.tables)

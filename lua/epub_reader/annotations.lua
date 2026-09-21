@@ -192,7 +192,9 @@ local function with_lock(path, fn)
   local function owner_is_stale()
     local owner = util.read_json(owner_file)
     if type(owner) ~= "table" or type(owner.created_at) ~= "number" then
-      return false
+      local stat = uv.fs_stat(lock)
+      local modified_at = stat and stat.mtime and stat.mtime.sec
+      return type(modified_at) == "number" and os.time() - modified_at >= 2
     end
 
     if owner.hostname == hostname and tonumber(owner.pid) then
@@ -425,11 +427,14 @@ local function read_jsonl(path)
     return annotations
   end
 
-  for _, line in ipairs(vim.fn.readfile(path)) do
+  for line_number, line in ipairs(vim.fn.readfile(path)) do
     line = util.trim(line)
     if line ~= "" then
       local ok, decoded = pcall(vim.json.decode, line)
-      if ok and type(decoded) == "table" and decoded.deleted ~= true then
+      if not ok or type(decoded) ~= "table" then
+        error(string.format("invalid annotation record in %s at line %d; refusing to rewrite", path, line_number))
+      end
+      if decoded.deleted ~= true then
         annotations[#annotations + 1] = decoded
       end
     end
