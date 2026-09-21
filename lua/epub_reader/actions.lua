@@ -1,3 +1,4 @@
+local annotations = require("epub_reader.annotations")
 local buffer = require("epub_reader.buffer")
 local config = require("epub_reader.config")
 local integrations = require("epub_reader.integrations")
@@ -11,6 +12,8 @@ local storage = require("epub_reader.storage")
 local util = require("epub_reader.util")
 
 local M = {}
+
+local notes_sidebar_namespace = vim.api.nvim_create_namespace("epub-reader-notes-sidebar")
 
 local function notify(message, level)
   vim.notify(message, level or vim.log.levels.INFO, { title = "epub-reader.nvim" })
@@ -521,6 +524,464 @@ function M.search()
   end)
 end
 
+local function annotation_type(args)
+  local value = args and util.trim(args.args or "") or ""
+  if value == "" then
+    return "note"
+  end
+  return value
+end
+
+local function note_snippet(value, max)
+  local snippet = util.collapse_space(value or "")
+  max = max or 80
+  if #snippet > max then
+    return snippet:sub(1, max - 1) .. "…"
+  end
+  return snippet
+end
+
+local function map_values(value)
+  if value == nil or value == false then
+    return {}
+  end
+  if type(value) == "table" then
+    return value
+  end
+  return { value }
+end
+
+local function close_notes_sidebar(book_id)
+  local sidebar = state.note_sidebars[book_id]
+  if not sidebar then
+    return
+  end
+  if layout.is_valid_win(sidebar.win) then
+    pcall(vim.api.nvim_win_close, sidebar.win, true)
+  end
+  state.note_sidebars[book_id] = nil
+end
+
+local function render_notes_sidebar(book)
+  local sidebar = book and state.note_sidebars[book.id]
+  if not sidebar or not vim.api.nvim_buf_is_valid(sidebar.buf) then
+    return
+  end
+
+  local choices = annotations.choices(book)
+  local lines = { "EPUB Notes", "j/k move · <CR> jump · e edit · d delete · <C-l> book · q close", "" }
+  local line_to_choice = {}
+  local note_lines = {}
+  local styles = {
+    [1] = "EpubReaderNotesSidebarTitle",
+    [2] = "EpubReaderNotesSidebarHint",
+  }
+
+  if #choices == 0 then
+    lines[#lines + 1] = "No notes yet."
+    styles[#lines] = "EpubReaderNotesSidebarHint"
+  end
+
+  for _, choice in ipairs(choices) do
+    local annotation = choice.annotation or {}
+    local body = note_snippet(annotation.body, 58)
+    if util.trim(body) == "" then
+      body = "No note text"
+    end
+
+    lines[#lines + 1] = string.format("▌ %03d:%d", tonumber(choice.index) or 0, tonumber(choice.line) or 1)
+    styles[#lines] = "EpubReaderNotesSidebarLocation"
+    line_to_choice[#lines] = choice
+    note_lines[#note_lines + 1] = #lines
+
+    lines[#lines + 1] = "  " .. body
+    styles[#lines] = "EpubReaderNotesSidebarBody"
+    line_to_choice[#lines] = choice
+
+    lines[#lines + 1] = "  “" .. note_snippet(annotation.selected_text, 64) .. "”"
+    styles[#lines] = "EpubReaderNotesSidebarQuote"
+    line_to_choice[#lines] = choice
+    lines[#lines + 1] = ""
+  end
+
+  vim.bo[sidebar.buf].modifiable = true
+  vim.api.nvim_buf_set_lines(sidebar.buf, 0, -1, false, lines)
+  vim.bo[sidebar.buf].modifiable = false
+  vim.bo[sidebar.buf].modified = false
+  vim.api.nvim_buf_clear_namespace(sidebar.buf, notes_sidebar_namespace, 0, -1)
+  for line, group in pairs(styles) do
+    pcall(vim.api.nvim_buf_set_extmark, sidebar.buf, notes_sidebar_namespace, line - 1, 0, {
+      end_col = #lines[line],
+      hl_group = group,
+      hl_eol = false,
+    })
+  end
+  vim.b[sidebar.buf].epub_reader_note_sidebar_map = line_to_choice
+  vim.b[sidebar.buf].epub_reader_note_sidebar_lines = note_lines
+end
+
+function M.note(args)
+  local book, ref = state.current_book()
+  if not book or not ref then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  if not annotations.is_enabled() then
+    notify("EPUB annotations are disabled", vim.log.levels.WARN)
+    return
+  end
+
+  local buf = vim.api.nvim_get_current_buf()
+  local selection = annotations.capture_selection(buf, args or {})
+  local kind = annotation_type(args)
+  local annotation = annotations.new_annotation(book, ref, selection, "", kind)
+  if not annotation then
+    return
+  end
+
+  annotations.open_editor(book, annotation, function()
+    render_notes_sidebar(book)
+  end, { start_insert = true })
+end
+
+local function annotation_choice(annotation)
+  local snippet = util.collapse_space(annotation.body or annotation.selected_text or "")
+  if #snippet > 80 then
+    snippet = snippet:sub(1, 77) .. "…"
+  end
+  return {
+    annotation = annotation,
+    label = string.format("%03d:%d  %s", tonumber(annotation.chapter_index) or 0, tonumber(annotation.start_line) or 1, snippet),
+    text = snippet,
+  }
+end
+
+function M.edit_note()
+  local book, ref = state.current_book()
+  if not book or not ref then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local matches = annotations.at_cursor(vim.api.nvim_get_current_buf())
+  if #matches == 0 then
+    notify("No EPUB note under cursor", vim.log.levels.WARN)
+    return
+  end
+
+  if #matches == 1 then
+    annotations.open_editor(book, matches[1], function()
+      render_notes_sidebar(book)
+    end)
+    return
+  end
+
+  local choices = {}
+  for _, annotation in ipairs(matches) do
+    choices[#choices + 1] = annotation_choice(annotation)
+  end
+
+  picker.pick({
+    source = "epub_reader_note_at_cursor",
+    title = "EPUB notes at cursor",
+    prompt = "EPUB notes at cursor",
+    items = choices,
+    confirm = function(choice)
+      annotations.open_editor(book, choice.annotation, function()
+        render_notes_sidebar(book)
+      end)
+    end,
+  })
+end
+
+function M.notes()
+  local book, ref = state.current_book()
+  if not book or not ref then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local choices = annotations.choices(book)
+  if #choices == 0 then
+    notify("No EPUB notes for this book", vim.log.levels.WARN)
+    return
+  end
+
+  local original_buf = vim.api.nvim_get_current_buf()
+  picker.pick({
+    source = "epub_reader_notes",
+    title = "EPUB notes",
+    prompt = "EPUB notes",
+    items = choices,
+    preview = true,
+    layout = { preset = "default" },
+    confirm = function(choice)
+      storage.save_position(original_buf)
+      open_chapter(book, choice.index, { line = choice.line or 1, column = choice.column or 0 })
+    end,
+  })
+end
+
+function M.toggle_notes_sidebar()
+  local book, ref = state.current_book()
+  if not book or not ref then
+    local sidebar_buf = vim.api.nvim_get_current_buf()
+    local sidebar_book_id = vim.b[sidebar_buf].epub_reader_note_sidebar_book_id
+    if sidebar_book_id then
+      book = state.books[sidebar_book_id]
+      ref = { book_id = sidebar_book_id }
+    end
+  end
+  if not book or not ref then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local existing = state.note_sidebars[book.id]
+  if existing and layout.is_valid_win(existing.win) then
+    close_notes_sidebar(book.id)
+    return
+  end
+
+  local annotation_opts = config.get().annotations or {}
+  local min_columns = tonumber(annotation_opts.sidebar_min_columns) or 100
+  if vim.o.columns < min_columns then
+    notify("Not enough columns for EPUB notes sidebar", vim.log.levels.WARN)
+    return
+  end
+
+  local reader_win = vim.api.nvim_get_current_win()
+  local width = math.min(tonumber(annotation_opts.sidebar_width) or 34, math.max(20, vim.o.columns - 40))
+  vim.cmd("silent keepalt topleft vertical new")
+  local sidebar_win = vim.api.nvim_get_current_win()
+  local sidebar_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_win_set_buf(sidebar_win, sidebar_buf)
+  pcall(vim.api.nvim_win_set_width, sidebar_win, width)
+
+  vim.b[sidebar_buf].epub_reader_note_sidebar = true
+  vim.b[sidebar_buf].epub_reader_note_sidebar_book_id = book.id
+  vim.bo[sidebar_buf].buftype = "nofile"
+  vim.bo[sidebar_buf].bufhidden = "wipe"
+  vim.bo[sidebar_buf].swapfile = false
+  vim.bo[sidebar_buf].filetype = "markdown"
+  vim.wo[sidebar_win].number = false
+  vim.wo[sidebar_win].relativenumber = false
+  vim.wo[sidebar_win].signcolumn = "no"
+  vim.wo[sidebar_win].wrap = true
+  vim.wo[sidebar_win].linebreak = true
+  vim.wo[sidebar_win].cursorline = true
+  vim.wo[sidebar_win].winfixwidth = true
+  vim.wo[sidebar_win].winbar = ""
+
+  state.note_sidebars[book.id] = {
+    win = sidebar_win,
+    buf = sidebar_buf,
+    reader_win = reader_win,
+  }
+  render_notes_sidebar(book)
+
+  local function sidebar_note_lines()
+    return vim.b[sidebar_buf].epub_reader_note_sidebar_lines or {}
+  end
+
+  local function move_sidebar_note(direction)
+    local lines = sidebar_note_lines()
+    if #lines == 0 then
+      return
+    end
+
+    local cursor_line = vim.api.nvim_win_get_cursor(sidebar_win)[1]
+    local target = direction == "prev" and lines[#lines] or lines[1]
+    if direction == "prev" then
+      for index = #lines, 1, -1 do
+        if lines[index] < cursor_line then
+          target = lines[index]
+          break
+        end
+      end
+    else
+      for _, line in ipairs(lines) do
+        if line > cursor_line then
+          target = line
+          break
+        end
+      end
+    end
+    pcall(vim.api.nvim_win_set_cursor, sidebar_win, { target, 0 })
+  end
+
+  local function choice_from_sidebar_cursor()
+    local line = vim.api.nvim_win_get_cursor(sidebar_win)[1]
+    local choice = vim.b[sidebar_buf].epub_reader_note_sidebar_map[line]
+    if choice then
+      return choice
+    end
+    for _, note_line in ipairs(sidebar_note_lines()) do
+      if note_line <= line then
+        choice = vim.b[sidebar_buf].epub_reader_note_sidebar_map[note_line]
+      else
+        break
+      end
+    end
+    return choice
+  end
+
+  local function jump_from_sidebar()
+    local choice = choice_from_sidebar_cursor()
+    if not choice then
+      return
+    end
+    if layout.is_valid_win(reader_win) then
+      vim.api.nvim_set_current_win(reader_win)
+    end
+    storage.save_position(vim.api.nvim_get_current_buf())
+    open_chapter(book, choice.index, { line = choice.line or 1, column = choice.column or 0 })
+    if layout.is_valid_win(sidebar_win) then
+      vim.api.nvim_set_current_win(sidebar_win)
+    end
+  end
+
+  vim.keymap.set("n", "q", function()
+    close_notes_sidebar(book.id)
+  end, { buffer = sidebar_buf, nowait = true, desc = "Close EPUB notes sidebar" })
+  local function edit_from_sidebar()
+    local choice = choice_from_sidebar_cursor()
+    if not choice then
+      return
+    end
+    annotations.open_editor(book, choice.annotation, function()
+      render_notes_sidebar(book)
+    end)
+  end
+
+  local function delete_from_sidebar()
+    local choice = choice_from_sidebar_cursor()
+    if not choice or not choice.annotation then
+      return
+    end
+
+    local snippet = note_snippet(choice.annotation.body ~= "" and choice.annotation.body or choice.annotation.selected_text, 50)
+    vim.ui.select({ "Delete", "Cancel" }, {
+      prompt = "Delete EPUB note? " .. snippet,
+    }, function(selection)
+      if selection ~= "Delete" then
+        return
+      end
+      if annotations.delete(book, choice.annotation.id) then
+        render_notes_sidebar(book)
+        notify("Deleted EPUB note")
+      end
+    end)
+  end
+
+  vim.keymap.set("n", "<CR>", jump_from_sidebar, { buffer = sidebar_buf, nowait = true, desc = "Jump to EPUB note" })
+  vim.keymap.set("n", "e", edit_from_sidebar, { buffer = sidebar_buf, nowait = true, desc = "Edit EPUB note" })
+  vim.keymap.set("n", "d", delete_from_sidebar, { buffer = sidebar_buf, nowait = true, desc = "Delete EPUB note" })
+  vim.keymap.set("n", "j", function()
+    move_sidebar_note("next")
+  end, { buffer = sidebar_buf, nowait = true, desc = "Next EPUB sidebar note" })
+  vim.keymap.set("n", "k", function()
+    move_sidebar_note("prev")
+  end, { buffer = sidebar_buf, nowait = true, desc = "Previous EPUB sidebar note" })
+  vim.keymap.set("n", "<C-l>", function()
+    if layout.is_valid_win(reader_win) then
+      vim.api.nvim_set_current_win(reader_win)
+      layout.apply_cursor_visibility()
+    end
+  end, { buffer = sidebar_buf, nowait = true, desc = "Return to EPUB reader" })
+  for _, lhs in ipairs(map_values((config.get().keymaps or {}).toggle_notes_sidebar)) do
+    vim.keymap.set("n", lhs, M.toggle_notes_sidebar, { buffer = sidebar_buf, desc = "Toggle EPUB notes sidebar" })
+  end
+  vim.api.nvim_set_current_win(sidebar_win)
+end
+
+local function is_note_after(choice, ref, cursor)
+  local chapter = tonumber(choice.index) or 0
+  local line = tonumber(choice.line) or 1
+  local column = tonumber(choice.column) or 0
+
+  if chapter ~= ref.chapter then
+    return chapter > ref.chapter
+  end
+  if line ~= cursor[1] then
+    return line > cursor[1]
+  end
+  return column > cursor[2]
+end
+
+local function is_note_before(choice, ref, cursor)
+  local chapter = tonumber(choice.index) or 0
+  local line = tonumber(choice.line) or 1
+  local column = tonumber(choice.column) or 0
+
+  if chapter ~= ref.chapter then
+    return chapter < ref.chapter
+  end
+  if line ~= cursor[1] then
+    return line < cursor[1]
+  end
+  return column < cursor[2]
+end
+
+local function jump_to_note(direction)
+  local book, ref = state.current_book()
+  if not book or not ref then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local choices = annotations.choices(book)
+  if #choices == 0 then
+    notify("No EPUB notes for this book", vim.log.levels.WARN)
+    return
+  end
+
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local target
+  if direction == "prev" then
+    for index = #choices, 1, -1 do
+      if is_note_before(choices[index], ref, cursor) then
+        target = choices[index]
+        break
+      end
+    end
+    target = target or choices[#choices]
+  else
+    for _, choice in ipairs(choices) do
+      if is_note_after(choice, ref, cursor) then
+        target = choice
+        break
+      end
+    end
+    target = target or choices[1]
+  end
+
+  storage.save_position(vim.api.nvim_get_current_buf())
+  open_chapter(book, target.index, { line = target.line or 1, column = target.column or 0 })
+end
+
+function M.next_note()
+  jump_to_note("next")
+end
+
+function M.prev_note()
+  jump_to_note("prev")
+end
+
+function M.export_notes()
+  local book = state.current_book()
+  if not book then
+    notify("Current buffer is not an EPUB chapter", vim.log.levels.WARN)
+    return
+  end
+
+  local path = annotations.export_markdown(book)
+  if path then
+    notify("Exported EPUB notes: " .. path)
+  end
+end
+
 local function table_at_or_near_cursor(buf, line)
   local tables = vim.b[buf].epub_reader_tables or {}
   for _, table_info in ipairs(tables) do
@@ -736,7 +1197,13 @@ function M.help()
     string.format("%s  open table near cursor in a wide popup", map_label(maps.table, "T")),
     string.format("%s / %s  scroll viewport down / up", map_label(maps.scroll_down, "j or <Down>"), map_label(maps.scroll_up, "k or <Up>")),
     string.format("%s  open image on current line", map_label(maps.image, "gi")),
+    string.format("%s  create a note from selection/current line", map_label(maps.note, ":EpubReaderNote")),
+    string.format("%s  edit note under cursor", map_label(maps.edit_note, ":EpubReaderEditNote")),
+    string.format("%s  list notes for this book", map_label(maps.notes, ":EpubReaderNotes")),
+    string.format("%s  toggle notes sidebar", map_label(maps.toggle_notes_sidebar, ":EpubReaderToggleNotes")),
+    string.format("%s / %s  next / previous note", map_label(maps.next_note, "]n"), map_label(maps.prev_note, "[n")),
     string.format("%s / %s  wider / narrower reader", map_label(maps.width_increase, "+ or ="), map_label(maps.width_decrease, "-")),
+    ":EpubReaderExportNotes  export notes to Markdown",
     ":EpubReaderToggleCursor  toggle cursor navigation mode",
     ":EpubReaderToggleMargins  toggle side margins for full-width reading",
     "zl / zh  scroll horizontally inside table popup",

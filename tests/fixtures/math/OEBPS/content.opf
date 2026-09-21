@@ -1,0 +1,7 @@
+<package version="3.0">
+  <metadata><dc:title>Math Fixture</dc:title></metadata>
+  <manifest>
+    <item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>

@@ -1,3 +1,4 @@
+local annotations = require("epub_reader.annotations")
 local config = require("epub_reader.config")
 local keymaps = require("epub_reader.keymaps")
 local paths = require("epub_reader.paths")
@@ -175,6 +176,7 @@ function M.create_or_update_chapter_buffer(book, chapter)
   vim.b[buf].epub_reader_anchors = chapter.anchors or {}
   keymaps.setup(buf)
   apply_link_extmarks(buf, chapter.links)
+  annotations.apply_to_buffer(buf, book, chapter.index)
 
   return buf
 end

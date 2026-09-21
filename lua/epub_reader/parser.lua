@@ -335,6 +335,7 @@ function M.parse(epub_path, extract_dir, config)
   if metadata then
     book.title = metadata_value(metadata, "title") or book.title
     book.author = metadata_value(metadata, "creator")
+    book.meta.identifier = metadata_value(metadata, "identifier")
   end
 
   if not manifest_node or not spine_node then

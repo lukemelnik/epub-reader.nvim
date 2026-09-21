@@ -206,6 +206,145 @@ local function render_children(book, chapter, node, config, render_state)
   return table.concat(parts)
 end
 
+local render_math_node
+
+local function math_children(node)
+  local parts = {}
+  for _, child in ipairs(xml.children(node)) do
+    parts[#parts + 1] = render_math_node(child)
+  end
+  local value = table.concat(parts)
+  value = value:gsub("%s+", " ")
+  value = value:gsub("([%(%[])[ ]+", "%1")
+  value = value:gsub("[ ]+([%)%]])", "%1")
+  value = value:gsub("[ ]+([,;])", "%1")
+  return util.trim(value)
+end
+
+local function math_group(value)
+  value = util.trim(value or "")
+  if value == "" then
+    return ""
+  end
+  if vim.fn.strdisplaywidth(value) <= 1 or value:match("^[%w_]+$") then
+    return value
+  end
+  return "{" .. value .. "}"
+end
+
+local function math_operator(value)
+  value = util.collapse_space(util.html_unescape(value or ""))
+  local replacements = {
+    ["−"] = "-",
+    ["∗"] = "*",
+    ["∙"] = "*",
+    ["·"] = "*",
+  }
+  value = replacements[value] or value
+
+  if value == "," then
+    return ", "
+  end
+  if value == ":" then
+    return ": "
+  end
+  if value:match("^[%(%)%[%]{}]$") then
+    return value
+  end
+  if value:match("^[+%-=<>/%*]$") or value:match("^[≤≥≈≠→∈∉∝∧∨±×÷]$") then
+    return " " .. value .. " "
+  end
+  return value
+end
+
+render_math_node = function(node)
+  if not node then
+    return ""
+  end
+
+  if node.type == "text" then
+    return util.collapse_space(util.html_unescape(node.text or ""))
+  end
+
+  local tag = xml.local_name(node.tag)
+  if tag == "annotation" or tag == "annotation-xml" then
+    return ""
+  end
+  if tag == "semantics" then
+    for _, child in ipairs(xml.children(node)) do
+      if child.type == "element" then
+        local child_tag = xml.local_name(child.tag)
+        if child_tag ~= "annotation" and child_tag ~= "annotation-xml" then
+          return render_math_node(child)
+        end
+      elseif child.type == "text" and util.collapse_space(child.text or "") ~= "" then
+        return render_math_node(child)
+      end
+    end
+    return ""
+  end
+  if tag == "mi" or tag == "mn" or tag == "mtext" then
+    return util.collapse_space(util.html_unescape(xml.text(node)))
+  end
+  if tag == "mo" then
+    return math_operator(xml.text(node))
+  end
+  if tag == "msub" or tag == "msup" or tag == "msubsup" then
+    local children = xml.children(node)
+    local base = render_math_node(children[1])
+    local sub = render_math_node(children[2])
+    local sup = render_math_node(children[3])
+    if tag == "msub" then
+      return base .. "_" .. math_group(sub)
+    elseif tag == "msup" then
+      return base .. "^" .. math_group(sub)
+    end
+    return base .. "_" .. math_group(sub) .. "^" .. math_group(sup)
+  end
+  if tag == "mfrac" then
+    local children = xml.children(node)
+    return "(" .. render_math_node(children[1]) .. ")/(" .. render_math_node(children[2]) .. ")"
+  end
+  if tag == "msqrt" then
+    return "sqrt(" .. math_children(node) .. ")"
+  end
+  if tag == "mroot" then
+    local children = xml.children(node)
+    return "root(" .. render_math_node(children[1]) .. ", " .. render_math_node(children[2]) .. ")"
+  end
+  if tag == "mfenced" then
+    local attrs = node.attributes or {}
+    return (attrs.open or "(") .. math_children(node) .. (attrs.close or ")")
+  end
+  if tag == "mtable" then
+    return math_children(node)
+  end
+  if tag == "mtr" then
+    local cells = {}
+    for _, child in ipairs(xml.children(node)) do
+      cells[#cells + 1] = render_math_node(child)
+    end
+    return table.concat(cells, " | ")
+  end
+  if tag == "mtd" then
+    return math_children(node)
+  end
+
+  return math_children(node)
+end
+
+local function render_math(node)
+  local rendered = math_children(node)
+  if rendered == "" then
+    return ""
+  end
+  local attrs = node.attributes or {}
+  if attrs.display == "block" then
+    return "\n\n" .. rendered .. "\n\n"
+  end
+  return rendered
+end
+
 local function render_inline_children(book, chapter, node, config, render_state)
   local text = render_children(book, chapter, node, config, render_state)
   text = text:gsub("\n+", " ")
@@ -371,6 +510,10 @@ function M.render_node(book, chapter, node, config, render_state)
       return done(rendered)
     end
     return done("\n\n[inline SVG omitted]\n\n")
+  end
+
+  if tag == "math" then
+    return done(render_math(node))
   end
 
   if tag:match("^h[1-6]$") then

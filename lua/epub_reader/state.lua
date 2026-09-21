@@ -2,6 +2,7 @@ local M = {
   books = {},
   buffers = {},
   layouts = {},
+  note_sidebars = {},
   settings = {},
   pending_saves = {},
   margins_enabled = true,
