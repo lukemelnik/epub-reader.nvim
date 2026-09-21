@@ -73,6 +73,7 @@ end
 local function save_current_note_editor(body)
   set_current_note_editor_body(body)
   vim.cmd("write")
+  vim.cmd("write")
   vim.cmd("quit")
 end
 
@@ -143,11 +144,23 @@ assert_eq(vim.fn.maparg("\\rs", "n", false, true).desc, "Toggle EPUB notes sideb
 assert_eq(vim.fn.maparg("]n", "n", false, true).desc, "Next EPUB note", "]n should jump to next note")
 assert_eq(vim.fn.maparg("[n", "n", false, true).desc, "Previous EPUB note", "[n should jump to previous note")
 assert_eq(vim.fn.maparg("\\rx", "n", false, true).desc, "Export EPUB notes", "leader-rx should export notes")
-assert_eq(vim.fn.maparg("\\rn", "x", false, true).rhs, ":EpubReaderNote<CR>", "visual leader-rn should preserve the visual command range")
+assert_eq(vim.fn.maparg("\\rn", "x", false, true).desc, "Create EPUB note", "visual leader-rn should create notes")
 assert_eq(vim.fn.maparg("<2-LeftMouse>", "n", false, true).desc, "Follow EPUB link under mouse", "double-click should follow links")
 assert_true(vim.o.guicursor ~= original_guicursor, "cursor should be hidden/minimized in reader mode")
 assert_true(#vim.b.epub_reader_headings >= 2, "chapter headings should be indexed")
 local annotations = reader._annotations
+local capture_buf = vim.api.nvim_get_current_buf()
+vim.fn.setpos("'<", { capture_buf, 1, 1, 0 })
+vim.fn.setpos("'>", { capture_buf, 2, 1, 0 })
+local second_capture_line = vim.api.nvim_buf_get_lines(capture_buf, 1, 2, false)[1] or ""
+local linewise = annotations.capture_selection(capture_buf, { range = 0, visual_mode = "V", line1 = 1, line2 = 2 })
+assert_eq(linewise.start_col, 0, "linewise selection should start at column zero")
+assert_eq(linewise.end_line, 2, "linewise selection should include the final line")
+assert_eq(linewise.end_col, #second_capture_line, "linewise selection should include the full final line")
+local ex_range = annotations.capture_selection(capture_buf, { range = 1, line1 = 1, line2 = 2 })
+assert_eq(ex_range.start_col, 0, "Ex range should start at column zero")
+assert_eq(ex_range.end_line, 2, "Ex range should include the final line")
+assert_eq(ex_range.end_col, #second_capture_line, "Ex range should ignore stale visual columns")
 vim.api.nvim_win_set_cursor(0, { math.min(3, vim.api.nvim_buf_line_count(0)), 0 })
 reader.note({ args = "", range = 0 })
 assert_true(vim.api.nvim_win_get_config(0).relative ~= "", "creating a note should open the note editor")
@@ -172,12 +185,34 @@ assert_match(note_store.annotations_file, "%.epub%-reader/annotations/basic%-fix
 assert_match(note_store.notes_file, "/notes/basic%-fixture%-%-[0-9a-f]+%.md$", "default Markdown export should live in notes dir")
 assert_eq(vim.fn.filereadable(note_store.annotations_file), 1, "annotations JSONL should be written")
 assert_eq(vim.fn.filereadable(note_store.notes_file), 1, "notes Markdown export should be written")
+local stale_lock = note_store.annotations_file .. ".lock"
+vim.fn.mkdir(stale_lock, "p")
+vim.fn.writefile({ vim.json.encode({
+  token = "stale-test",
+  pid = 99999999,
+  hostname = (vim.uv or vim.loop).os_gethostname(),
+  created_at = os.time() - 600,
+}) }, stale_lock .. "/owner.json")
+saved_notes[1].body = "Remember the opening section"
+annotations.upsert(current_book, saved_notes[1])
+assert_eq(vim.fn.isdirectory(stale_lock), 0, "stale annotation lock should be reclaimed")
 local exported_note = table.concat(vim.fn.readfile(note_store.notes_file), "\n")
 assert_match(exported_note, "Remember the opening section", "Markdown export should include note body")
 assert_match(exported_note, "chapter 001, line", "Markdown export should include compact location metadata")
 assert_true(not exported_note:find("Type: note", 1, true), "Markdown export should not include a verbose type block")
 assert_true(not exported_note:find("epub-reader:note", 1, true), "Markdown export should not include internal note markers")
 assert_true(#annotations.at_cursor(vim.api.nvim_get_current_buf()) >= 1, "note should be discoverable at the cursor")
+
+local moved_dir = vim.fn.tempname()
+vim.fn.mkdir(moved_dir, "p")
+local moved_epub = moved_dir .. "/Moved Fixture.epub"
+local moved_result = vim.fn.system(string.format("cp %s %s", vim.fn.shellescape(epubs.basic), vim.fn.shellescape(moved_epub)))
+assert_eq(vim.v.shell_error, 0, "fixture move copy should succeed: " .. moved_result)
+local moved_book = vim.deepcopy(current_book)
+moved_book.path = moved_epub
+local moved_store = annotations.store(moved_book)
+assert_eq(moved_store.annotations_file, note_store.annotations_file, "moved EPUB should retain its recorded annotation store")
+assert_eq(#annotations.load(moved_book), 1, "moved EPUB should retain its annotations")
 
 local library_dir = vim.fn.tempname()
 vim.fn.mkdir(library_dir .. "/reading", "p")

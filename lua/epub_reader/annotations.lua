@@ -175,7 +175,104 @@ local function registry_file(root)
 end
 
 local function read_registry(root)
-  return util.read_json(registry_file(root)) or {}
+  local value = util.read_json(registry_file(root))
+  return type(value) == "table" and value or {}
+end
+
+local function with_lock(path, fn)
+  local lock = path .. ".lock"
+  local uv = vim.uv or vim.loop
+  local owner_file = util.join(lock, "owner.json")
+  local token = string.format("%s-%s", vim.fn.getpid(), uv.hrtime())
+  local hostname = uv.os_gethostname and uv.os_gethostname() or "unknown"
+  local deadline = uv.now() + 5000
+
+  vim.fn.mkdir(vim.fn.fnamemodify(lock, ":h"), "p")
+
+  local function owner_is_stale()
+    local owner = util.read_json(owner_file)
+    if type(owner) ~= "table" or type(owner.created_at) ~= "number" then
+      return false
+    end
+
+    if owner.hostname == hostname and tonumber(owner.pid) then
+      local alive, kill_err = uv.kill(tonumber(owner.pid), 0)
+      if alive then
+        return false
+      end
+      if tostring(kill_err or ""):find("ESRCH", 1, true) then
+        return true
+      end
+    end
+
+    return os.time() - owner.created_at > 300
+  end
+
+  local acquired = false
+  while not acquired do
+    local created, err = uv.fs_mkdir(lock, 448)
+    if created then
+      local result = vim.fn.writefile({ vim.json.encode({
+        token = token,
+        pid = vim.fn.getpid(),
+        hostname = hostname,
+        created_at = os.time(),
+      }) }, owner_file)
+      if result ~= 0 then
+        uv.fs_rmdir(lock)
+        return nil, "could not record annotation lock ownership: " .. lock
+      end
+      acquired = true
+    else
+      local message = tostring(err or "")
+      if not (message:find("EEXIST", 1, true) or message:lower():find("exist", 1, true)) then
+        return nil, "could not acquire annotation lock " .. lock .. ": " .. message
+      end
+
+      if owner_is_stale() then
+        local stale = lock .. ".stale." .. token
+        if uv.fs_rename(lock, stale) then
+          uv.fs_unlink(util.join(stale, "owner.json"))
+          uv.fs_rmdir(stale)
+        end
+      elseif uv.now() >= deadline then
+        return nil, "timed out acquiring annotation lock: " .. lock
+      else
+        vim.wait(25)
+      end
+    end
+  end
+
+  local ok, result = xpcall(fn, debug.traceback)
+  local owner = util.read_json(owner_file)
+  local released = type(owner) == "table" and owner.token == token
+  if released then
+    uv.fs_unlink(owner_file)
+    released = uv.fs_rmdir(lock) and true or false
+  end
+  if not ok then return nil, result end
+  if not released then return nil, "annotation lock ownership changed before release: " .. lock end
+  return true, result
+end
+
+local function atomic_write(path, lines)
+  local dir = vim.fn.fnamemodify(path, ":h")
+  vim.fn.mkdir(dir, "p")
+  local tmp = string.format("%s.tmp.%s.%s", path, vim.fn.getpid(), vim.loop.hrtime())
+  local ok, result = pcall(vim.fn.writefile, lines, tmp)
+  if not ok or result ~= 0 then
+    vim.fn.delete(tmp)
+    return nil, ok and ("writefile failed for " .. tmp) or result
+  end
+  if vim.fn.rename(tmp, path) ~= 0 then
+    vim.fn.delete(tmp)
+    return nil, "could not atomically replace " .. path
+  end
+  return true
+end
+
+local function atomic_json(path, value)
+  return atomic_write(path, { vim.json.encode(value) })
 end
 
 local function book_key_for_root(book, root, hash)
@@ -195,6 +292,35 @@ local function relative_path(path, root)
     return path:sub(#root + 2)
   end
   return path
+end
+
+local function locator_file()
+  return util.join(config.get().data_dir, "annotation-locations.json")
+end
+
+local function read_locator()
+  local value = util.read_json(locator_file())
+  return type(value) == "table" and value or {}
+end
+
+local function locator_store(book)
+  local hash = content_hash(book)
+  local entry = read_locator()[hash]
+  if type(entry) ~= "table" or type(entry.root) ~= "string" then
+    return nil
+  end
+
+  local registry_entry = read_registry(entry.root)[hash]
+  local key = type(registry_entry) == "table" and registry_entry.key or entry.key
+  if type(key) ~= "string" or key == "" then
+    return nil
+  end
+
+  local annotation_file = util.join(entry.root, annotation_config().state_dir or ".epub-reader", "annotations", key .. ".jsonl")
+  if vim.fn.isdirectory(entry.root) == 1 and vim.fn.filewritable(entry.root) == 2 and vim.fn.filereadable(annotation_file) == 1 then
+    return entry.root
+  end
+  return nil
 end
 
 local function library_store(book, root, mode)
@@ -227,6 +353,14 @@ function M.store(book)
       return library_store(book, root, "book_dir")
     end
   elseif storage ~= "data_dir" then
+    local explicit = expand_path(opts.library_dir)
+    if not explicit then
+      local located = locator_store(book)
+      if located then
+        return library_store(book, located, "library")
+      end
+    end
+
     local root = discover_library_dir(book)
     if root and can_write_dir(root) then
       return library_store(book, root, "library")
@@ -264,8 +398,25 @@ local function register_book(book, store)
     created_at = existing.created_at or now,
   })
 
-  vim.fn.mkdir(vim.fn.fnamemodify(store.registry_file, ":h"), "p")
-  util.write_json(store.registry_file, registry)
+  local ok, err = with_lock(store.registry_file, function()
+    local latest = read_registry(store.root)
+    local current = type(latest[store.content_hash]) == "table" and latest[store.content_hash] or {}
+    latest[store.content_hash] = vim.tbl_extend("force", current, registry[store.content_hash])
+    local write_ok, write_err = atomic_json(store.registry_file, latest)
+    if not write_ok then error(write_err or "failed to write annotation registry") end
+  end)
+  if not ok then
+    error(err or "failed to update annotation registry")
+  end
+  local locator = read_locator()
+  locator[store.content_hash] = { root = store.root, key = store.book_key, updated_at = now }
+  local locator_ok, locator_err = with_lock(locator_file(), function()
+    local latest = read_locator()
+    latest[store.content_hash] = locator[store.content_hash]
+    local write_ok, write_err = atomic_json(locator_file(), latest)
+    if not write_ok then error(write_err or "failed to write annotation locator") end
+  end)
+  if not locator_ok then error(locator_err or "failed to update annotation locator") end
 end
 
 local function read_jsonl(path)
@@ -300,6 +451,12 @@ local function compare_annotations(a, b)
     return a_line < b_line
   end
 
+  local a_col = tonumber(a.start_col) or math.huge
+  local b_col = tonumber(b.start_col) or math.huge
+  if a_col ~= b_col then
+    return a_col < b_col
+  end
+
   return tostring(a.id or "") < tostring(b.id or "")
 end
 
@@ -312,7 +469,10 @@ local function write_jsonl(path, annotations)
     lines[#lines + 1] = vim.json.encode(annotation)
   end
 
-  vim.fn.writefile(lines, path)
+  local ok, err = atomic_write(path, lines)
+  if not ok then
+    error(err or "failed to write annotations")
+  end
 end
 
 function M.load(book)
@@ -322,8 +482,8 @@ function M.load(book)
   return read_jsonl(M.store(book).annotations_file)
 end
 
-local function save_all(book, annotations)
-  local store = M.store(book)
+local function save_all(book, annotations, store)
+  store = store or M.store(book)
   register_book(book, store)
   write_jsonl(store.annotations_file, annotations)
 end
@@ -423,7 +583,7 @@ local function text_from_range(buf, start_line, end_line, start_col, end_col)
 end
 
 local function range_from_visual_marks(buf, args)
-  if not args or tonumber(args.range) == 0 then
+  if not args or not args.visual_mode then
     return nil
   end
 
@@ -437,8 +597,16 @@ local function range_from_visual_marks(buf, args)
 
   local start_line = tonumber(start_pos[2]) or args.line1
   local end_line = tonumber(end_pos[2]) or args.line2
+  if start_line > end_line then start_line, end_line = end_line, start_line end
   local start_col = math.max(0, (tonumber(start_pos[3]) or 1) - 1)
   local end_col = tonumber(end_pos[3]) or 1
+  if args.visual_mode == "V" then
+    start_col = 0
+    end_col = #line_text(buf, math.max(start_line, end_line))
+  elseif args.visual_mode == "\022" then
+    start_col = math.min(start_col, end_col - 1)
+    end_col = math.max(start_col + 1, end_col)
+  end
 
   if start_line <= 0 or end_line <= 0 then
     return nil
@@ -560,24 +728,21 @@ function M.upsert(book, annotation)
     return nil
   end
 
-  local annotations = M.load(book)
-  local replaced = false
-  annotation.updated_at = iso_time()
-
-  for index, existing in ipairs(annotations) do
-    if existing.id == annotation.id then
-      annotations[index] = annotation
-      replaced = true
-      break
+  local store = M.store(book)
+  local ok, err = with_lock(store.annotations_file, function()
+    local annotations = read_jsonl(store.annotations_file)
+    local replaced = false
+    annotation.updated_at = iso_time()
+    for index, existing in ipairs(annotations) do
+      if existing.id == annotation.id then annotations[index] = annotation; replaced = true; break end
     end
-  end
-
-  if not replaced then
-    annotation.created_at = annotation.created_at or annotation.updated_at
-    annotations[#annotations + 1] = annotation
-  end
-
-  save_all(book, annotations)
+    if not replaced then
+      annotation.created_at = annotation.created_at or annotation.updated_at
+      annotations[#annotations + 1] = annotation
+    end
+    save_all(book, annotations, store)
+  end)
+  if not ok then error(err or "failed to save annotation") end
   if annotation_config().auto_export_markdown ~= false then
     M.export_markdown(book)
   end
@@ -590,22 +755,17 @@ function M.delete(book, annotation_id)
     return false
   end
 
-  local annotations = M.load(book)
-  local kept = {}
+  local store = M.store(book)
   local deleted = false
-  for _, annotation in ipairs(annotations) do
-    if annotation.id == annotation_id then
-      deleted = true
-    else
-      kept[#kept + 1] = annotation
+  local ok, err = with_lock(store.annotations_file, function()
+    local kept = {}
+    for _, annotation in ipairs(read_jsonl(store.annotations_file)) do
+      if annotation.id == annotation_id then deleted = true else kept[#kept + 1] = annotation end
     end
-  end
-
-  if not deleted then
-    return false
-  end
-
-  save_all(book, kept)
+    if deleted then save_all(book, kept, store) end
+  end)
+  if not ok then error(err or "failed to delete annotation") end
+  if not deleted then return false end
   if annotation_config().auto_export_markdown ~= false then
     M.export_markdown(book)
   end
@@ -623,13 +783,13 @@ local function contains_position(annotation, line, col)
     return false
   end
   if start_line == end_line then
-    return col >= start_col and col <= end_col
+    return col >= start_col and col < end_col
   end
   if line == start_line then
     return col >= start_col
   end
   if line == end_line then
-    return col <= end_col
+    return col < end_col
   end
   return true
 end
@@ -795,7 +955,9 @@ function M.open_editor(book, annotation, on_save, opts)
 
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = buf,
-    callback = save,
+    callback = function()
+      save()
+    end,
     desc = "Save EPUB note",
   })
 
@@ -844,49 +1006,52 @@ function M.export_markdown(book)
 
   local store = M.store(book)
   register_book(book, store)
-  local annotations = M.load(book)
-  table.sort(annotations, compare_annotations)
+  local ok, err = with_lock(store.notes_file, function()
+    local annotations = read_jsonl(store.annotations_file)
+    table.sort(annotations, compare_annotations)
 
-  local lines = {
-    "# " .. (book.title or book_slug(book)) .. " — Notes",
-    "",
-    "<!-- Generated by epub-reader.nvim from annotations.jsonl. Edit notes in the reader; this file may be overwritten. -->",
-    "",
-  }
+    local lines = {
+      "# " .. (book.title or book_slug(book)) .. " — Notes",
+      "",
+      "<!-- Generated by epub-reader.nvim from annotations.jsonl. Edit notes in the reader; this file may be overwritten. -->",
+      "",
+    }
 
-  if #annotations == 0 then
-    lines[#lines + 1] = "_No notes yet._"
-  end
+    if #annotations == 0 then
+      lines[#lines + 1] = "_No notes yet._"
+    end
 
-  local current_chapter
-  for _, annotation in ipairs(annotations) do
-    local chapter_key = tostring(annotation.chapter_index or annotation.chapter_path or "")
-    if chapter_key ~= current_chapter then
-      current_chapter = chapter_key
-      lines[#lines + 1] = "## Chapter " .. string.format("%03d", tonumber(annotation.chapter_index) or 0) .. " — " .. (annotation.chapter_title or "")
+    local current_chapter
+    for _, annotation in ipairs(annotations) do
+      local chapter_key = tostring(annotation.chapter_index or annotation.chapter_path or "")
+      if chapter_key ~= current_chapter then
+        current_chapter = chapter_key
+        lines[#lines + 1] = "## Chapter " .. string.format("%03d", tonumber(annotation.chapter_index) or 0) .. " — " .. (annotation.chapter_title or "")
+        lines[#lines + 1] = ""
+      end
+
+      for _, quoted in ipairs(quote_lines(annotation.selected_text)) do
+        lines[#lines + 1] = quoted
+      end
+      lines[#lines + 1] = "> _" .. annotation_location(annotation) .. " · " .. annotation_date(annotation) .. "_"
+      lines[#lines + 1] = ""
+
+      local note_body = util.trim(annotation.body or "")
+      if note_body ~= "" then
+        for _, line in ipairs(split_lines(note_body)) do
+          lines[#lines + 1] = line
+        end
+      else
+        lines[#lines + 1] = "_No comment._"
+      end
+
       lines[#lines + 1] = ""
     end
 
-    for _, quoted in ipairs(quote_lines(annotation.selected_text)) do
-      lines[#lines + 1] = quoted
-    end
-    lines[#lines + 1] = "> _" .. annotation_location(annotation) .. " · " .. annotation_date(annotation) .. "_"
-    lines[#lines + 1] = ""
-
-    local note_body = util.trim(annotation.body or "")
-    if note_body ~= "" then
-      for _, line in ipairs(split_lines(note_body)) do
-        lines[#lines + 1] = line
-      end
-    else
-      lines[#lines + 1] = "_No comment._"
-    end
-
-    lines[#lines + 1] = ""
-  end
-
-  vim.fn.mkdir(vim.fn.fnamemodify(store.notes_file, ":h"), "p")
-  vim.fn.writefile(lines, store.notes_file)
+    local write_ok, write_err = atomic_write(store.notes_file, lines)
+    if not write_ok then error(write_err or "failed to export annotations") end
+  end)
+  if not ok then error(err or "failed to export annotations") end
   return store.notes_file
 end
 

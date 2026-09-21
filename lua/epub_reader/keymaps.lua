@@ -12,9 +12,9 @@ local function normalize(value)
   return { value }
 end
 
-local function action(name)
+local function action(name, args)
   return function()
-    require("epub_reader")[name]()
+    require("epub_reader")[name](args)
   end
 end
 
@@ -64,7 +64,9 @@ function M.setup(buf)
   set_many(buf, maps.toggle_margins, action("toggle_margins"), "Toggle EPUB reader margins")
   set_many(buf, maps.toggle_cursor, action("toggle_cursor"), "Toggle EPUB reader cursor")
   set_many(buf, maps.note, action("note"), "Create EPUB note")
-  set_many(buf, maps.note, ":EpubReaderNote<CR>", "Create EPUB note", "x")
+  set_many(buf, maps.note, function()
+    require("epub_reader").note({ visual_mode = vim.fn.mode() })
+  end, "Create EPUB note", "x")
   set_many(buf, maps.edit_note, action("edit_note"), "Edit EPUB note")
   set_many(buf, maps.notes, action("notes"), "List EPUB notes")
   set_many(buf, maps.toggle_notes_sidebar, action("toggle_notes_sidebar"), "Toggle EPUB notes sidebar")
