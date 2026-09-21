@@ -27,7 +27,7 @@ local function set_reading_window_options(win)
   M.set_win_option(win, "breakindent", true)
   M.set_win_option(win, "number", false)
   M.set_win_option(win, "relativenumber", false)
-  M.set_win_option(win, "signcolumn", "no")
+  M.set_win_option(win, "signcolumn", "auto:1")
   M.set_win_option(win, "conceallevel", opts.conceallevel)
   M.set_win_option(win, "spell", false)
   M.set_win_option(win, "cursorline", false)
@@ -318,6 +318,19 @@ function M.tmux_aware_navigation(direction)
   local fallback = direction == "left" and "wincmd h" or "wincmd l"
   local _, ref = state.current_book()
   local found_layout = ref and state.layouts[ref.book_id] or nil
+  local sidebar = ref and state.note_sidebars[ref.book_id] or nil
+
+  if direction == "left" and sidebar and M.is_valid_win(sidebar.win) and vim.api.nvim_get_current_win() ~= sidebar.win then
+    M.restore_cursor_visibility()
+    pcall(vim.api.nvim_set_current_win, sidebar.win)
+    return
+  end
+
+  if direction == "right" and sidebar and M.is_valid_win(sidebar.reader_win) and vim.api.nvim_get_current_win() == sidebar.win then
+    pcall(vim.api.nvim_set_current_win, sidebar.reader_win)
+    M.apply_cursor_visibility()
+    return
+  end
 
   M.restore_cursor_visibility()
 

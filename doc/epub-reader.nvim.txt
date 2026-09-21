@@ -17,8 +17,9 @@ INTRODUCTION                                         *epub-reader.nvim*
 
 A small EPUB reader for Neovim. It extracts an EPUB to Neovim cache, renders
 spine chapters into Markdown-like buffers, tracks resume position, and provides
-book/chapter TOCs, book search, link following, reader width controls,
-cursorless scrolling, and a reader winbar with chapter/book progress.
+book/chapter TOCs, book search, link following, common MathML rendering, reader
+width controls, cursorless scrolling, and a reader winbar with chapter/book
+progress.
 
 Generated chapter buffers are `buftype=nowrite`, `readonly`, and
 `nomodifiable`; they are views over the EPUB, not files to edit or save.
@@ -54,6 +55,13 @@ COMMANDS                                             *epub-reader-commands*
 :EpubReaderOpenTable         Open the table near the cursor in a wide popup.
 :EpubReaderOpenImage         Open the image on the current line.
 :EpubReaderFollowLink        Follow the link under the cursor.
+:EpubReaderNote [type]       Create a note from selection/current line.
+:EpubReaderEditNote          Edit the note under the cursor in a float.
+:EpubReaderNotes             List notes for the current book.
+:EpubReaderToggleNotes       Toggle a left notes sidebar.
+:EpubReaderNextNote          Jump to next note.
+:EpubReaderPrevNote          Jump to previous note.
+:EpubReaderExportNotes       Regenerate Markdown notes export.
 :EpubReaderHelp              Show reader help.
 :EpubReaderWider             Increase centered reader width.
 :EpubReaderNarrower          Decrease centered reader width.
@@ -81,6 +89,12 @@ j / <Down>                 Scroll viewport down one screen line.
 k / <Up>                   Scroll viewport up one screen line.
 C                          Toggle cursor navigation mode.
 <C-h> / <C-l>              tmux-aware left/right navigation through margins.
+<leader>rn                 Create note from selection/current line.
+<leader>re                 Edit note under cursor.
+<leader>rN                 List notes for current book.
+<leader>rs                 Toggle notes sidebar.
+]n / [n                    Next / previous note.
+<leader>rx                 Export Markdown notes.
 
 The book TOC uses EPUB3 nav or EPUB2 NCX hierarchy when available. Nested
 entries are indented, and entries with fragments jump to the resolved anchor.
@@ -90,6 +104,11 @@ chapter list.
 If `Snacks.picker` is available and `integrations.snacks_picker` is enabled,
 book TOC, chapter outline, and book search use Snacks pickers with lightweight
 previews. Otherwise they use `vim.ui.select`.
+
+Creating or editing a note opens a floating Markdown editor at the reader width,
+with the selected passage shown above the editable note body. New notes start in
+insert mode. `<Esc>` or `q` closes the editor; if there are changes, choose Save,
+Discard, or Cancel. `<C-s>` saves without closing.
 
 ===============================================================================
 CONFIGURATION                                      *epub-reader-configuration*
@@ -118,6 +137,16 @@ Default configuration: >lua
     position_save_delay = 1000,
     image_link_style = "plain", -- "plain" or "angle"
     sanitize_image_paths = true,
+    annotations = {
+      enabled = true,
+      storage = "library", -- "library", "book_dir", or "data_dir"
+      library_dir = nil, -- optional explicit root, e.g. "~/Books"
+      state_dir = ".epub-reader",
+      notes_dir = "notes",
+      auto_export_markdown = true,
+      sidebar_width = 34,
+      sidebar_min_columns = 100,
+    },
     integrations = {
       snacks_image = true,
       snacks_picker = true,
@@ -140,6 +169,13 @@ Default configuration: >lua
       scroll_up = { "k", "<Up>" },
       toggle_cursor = "C",
       toggle_margins = false,
+      note = "<leader>rn",
+      edit_note = "<leader>re",
+      notes = "<leader>rN",
+      toggle_notes_sidebar = "<leader>rs",
+      next_note = "]n",
+      prev_note = "[n",
+      export_notes = "<leader>rx",
       navigate_left = "<C-h>",
       navigate_right = "<C-l>",
     },
@@ -147,8 +183,24 @@ Default configuration: >lua
 <
 
 Set any mapping to `false` to disable it, to a string for one key, or to a list
-of strings for multiple keys. Set `keymaps.search` to a key such as `/` if you
-want a buffer-local book-search mapping. Example: >lua
+of strings for multiple keys. If `which-key.nvim` is loaded, reader mappings are
+grouped under `<leader>r` for EPUB reader buffers. Set `keymaps.search` to a key
+such as `/` if you want a buffer-local book-search mapping.
+
+Annotations are stored in JSONL; Markdown notes are regenerated from that
+canonical data. Book files are keyed as
+`<title-slug>[--<author-slug>]--<12-char-content-hash>`, so moving or renaming
+an EPUB does not change its notes. With `annotations.storage = "library"`, EPUBs
+use `<library>/.epub-reader/annotations/<book-key>.jsonl`,
+`<library>/.epub-reader/books.json`, and `<library>/notes/<book-key>.md`. The
+library root is `annotations.library_dir` when set; otherwise an existing
+`.epub-reader`/`notes` ancestor, the current working directory if the EPUB is
+inside it, or the EPUB's containing folder. If the root is not writable,
+annotations fall back to `stdpath("data")/epub-reader/books/<book-key>/`.
+Markdown is regenerated whenever annotations are saved unless
+`auto_export_markdown` is disabled.
+
+Example: >lua
 
   require("epub_reader").setup({
     keymaps = {
@@ -169,6 +221,12 @@ config can override them: >vim
   highlight EpubReaderWinbar
   highlight EpubReaderWinbarProgress
   highlight EpubReaderLink
+  highlight EpubReaderAnnotationMarker
+  highlight EpubReaderNotesSidebarTitle
+  highlight EpubReaderNotesSidebarHint
+  highlight EpubReaderNotesSidebarLocation
+  highlight EpubReaderNotesSidebarBody
+  highlight EpubReaderNotesSidebarQuote
   highlight EpubReaderTocCurrent
   highlight EpubReaderTocRead
   highlight EpubReaderTableBorder

@@ -20,7 +20,8 @@ Open EPUB files in Neovim, render chapters as Markdown-like buffers, and keep th
 - **Real EPUB navigation** — EPUB3 nav and EPUB2 NCX hierarchies power the book TOC when available.
 - **Links and anchors** — `<CR>` and double-click follow internal links, anchors, and external HTTP links.
 - **Book search** — `:EpubReaderSearch` searches all rendered chapter lines and jumps to a result.
-- **Tables and images** — tables stay in flow with a wide popup option; images become Markdown image links.
+- **Experimental annotations** — create notes from a selection/current line, show inline note markers, edit notes in a floating buffer, and export Markdown.
+- **Tables, images, and math** — tables stay in flow with a wide popup option, images become Markdown image links, and common MathML is rendered as readable plain math.
 - **Agent-friendly buffers** — generated chapters are `buftype=nowrite`, readonly, and easy for `piovim.nvim` to inspect.
 
 ## Install
@@ -58,9 +59,17 @@ Default reading keys:
 | `T` | Open table near cursor in a wide popup |
 | `gi` | Open image on current line |
 | `?` | Show in-reader help |
+| `<leader>rn` | Create note from selection/current line |
+| `<leader>re` | Edit note under cursor |
+| `<leader>rN` | List notes for current book |
+| `<leader>rs` | Toggle notes sidebar |
+| `]n` / `[n` | Next / previous note |
+| `<leader>rx` | Export Markdown notes |
 | `+` / `=` / `-` | Adjust reader width |
 
 Book search is intentionally unmapped so it does not replace normal `/` search. Use `:EpubReaderSearch`, or set `keymaps.search` if a buffer-local mapping is desired.
+
+Creating or editing a note opens a floating Markdown editor at the reader width, with the selected passage shown above the editable note body. New notes start in insert mode. `<Esc>` or `q` closes the editor; if there are changes, choose Save, Discard, or Cancel. `<C-s>` saves without closing.
 
 ## Commands
 
@@ -75,6 +84,12 @@ Book search is intentionally unmapped so it does not replace normal `/` search. 
 | `:EpubReaderOpenTable` | Open the table near the cursor in a wide popup |
 | `:EpubReaderOpenImage` | Open the image on the current line |
 | `:EpubReaderFollowLink` | Follow the link under the cursor |
+| `:EpubReaderNote [type]` | Create a note from the visual selection or current line |
+| `:EpubReaderEditNote` | Edit the note under the cursor in a floating buffer |
+| `:EpubReaderNotes` | List notes for the current book |
+| `:EpubReaderToggleNotes` | Toggle a left notes sidebar |
+| `:EpubReaderNextNote` / `:EpubReaderPrevNote` | Jump to next / previous note |
+| `:EpubReaderExportNotes` | Regenerate the Markdown notes export |
 | `:EpubReaderWider` / `:EpubReaderNarrower` | Adjust centered reader width |
 | `:EpubReaderToggleCursor` | Toggle cursorless scrolling / cursor navigation |
 | `:EpubReaderToggleMargins` | Toggle side margins for full-width reading |
@@ -92,6 +107,8 @@ Generated chapter buffers are normal listed buffers with:
 - `filetype=markdown`, so Markdown image integrations can render image links
 
 Reading position is persisted per EPUB in `stdpath("data")/epub-reader/<book-id>.json`, including chapter, cursor, and window view/topline when available.
+
+Annotations are stored separately from rendered chapter buffers in JSONL; Markdown notes are an export generated from that canonical JSONL data. Book files are keyed as `<title-slug>[--<author-slug>]--<12-char-content-hash>`, so moving or renaming an EPUB does not change its notes. With the default `annotations.storage = "library"`, EPUBs use `<library>/.epub-reader/annotations/<book-key>.jsonl`, `<library>/.epub-reader/books.json`, and `<library>/notes/<book-key>.md`. The library root is `annotations.library_dir` when set; otherwise an existing `.epub-reader`/`notes` ancestor, the current working directory if the EPUB is inside it, or the EPUB's containing folder. If the root is not writable, annotations fall back to `stdpath("data")/epub-reader/books/<book-key>/`. Markdown is regenerated whenever annotations are saved unless `auto_export_markdown` is disabled.
 
 ## TOC, links, and search
 
@@ -133,6 +150,16 @@ require("epub_reader").setup({
   cursor = false,
   scroll_navigation = true,
   status_bar = true,
+  annotations = {
+    enabled = true,
+    storage = "library", -- "library", "book_dir", or "data_dir"
+    library_dir = nil, -- optional explicit root, e.g. "~/Books"
+    state_dir = ".epub-reader",
+    notes_dir = "notes",
+    auto_export_markdown = true,
+    sidebar_width = 34,
+    sidebar_min_columns = 100,
+  },
   integrations = {
     snacks_image = true,
     snacks_picker = true,
@@ -148,11 +175,18 @@ require("epub_reader").setup({
     image = "gi",
     toggle_cursor = "C",
     toggle_margins = false,
+    note = "<leader>rn",
+    edit_note = "<leader>re",
+    notes = "<leader>rN",
+    toggle_notes_sidebar = "<leader>rs",
+    next_note = "]n",
+    prev_note = "[n",
+    export_notes = "<leader>rx",
   },
 })
 ```
 
-Mappings accept `false`, a string, or a list of strings.
+Mappings accept `false`, a string, or a list of strings. If `which-key.nvim` is loaded, reader mappings are grouped under `<leader>r` for EPUB reader buffers.
 
 Full defaults live in [`lua/epub_reader/config.lua`](lua/epub_reader/config.lua), and detailed help is available in [`doc/epub-reader.nvim.txt`](doc/epub-reader.nvim.txt).
 
@@ -163,6 +197,12 @@ All highlight groups are defined with default values so colorschemes or user con
 - `EpubReaderWinbar`
 - `EpubReaderWinbarProgress`
 - `EpubReaderLink`
+- `EpubReaderAnnotationMarker`
+- `EpubReaderNotesSidebarTitle`
+- `EpubReaderNotesSidebarHint`
+- `EpubReaderNotesSidebarLocation`
+- `EpubReaderNotesSidebarBody`
+- `EpubReaderNotesSidebarQuote`
 - `EpubReaderTocCurrent`
 - `EpubReaderTocRead`
 - `EpubReaderTableBorder`

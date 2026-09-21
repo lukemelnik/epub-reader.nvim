@@ -1,4 +1,5 @@
 local actions = require("epub_reader.actions")
+local annotations = require("epub_reader.annotations")
 local autocmds = require("epub_reader.autocmds")
 local commands = require("epub_reader.commands")
 local config = require("epub_reader.config")
@@ -28,6 +29,13 @@ for _, name in ipairs({
   "navigate_left",
   "navigate_right",
   "toggle_margins",
+  "note",
+  "edit_note",
+  "notes",
+  "toggle_notes_sidebar",
+  "next_note",
+  "prev_note",
+  "export_notes",
   "help",
   "current_context",
 }) do
@@ -50,6 +58,7 @@ function M.setup(opts)
 end
 
 M._state = state
+M._annotations = annotations
 M._config = function()
   return config.get()
 end
